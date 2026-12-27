@@ -157,6 +157,19 @@ public sealed class AdministrationComponentTests
                 return component.ToHtmlString();
             }
             string warmup = await Render(initial);
+            Assert.DoesNotContain("AI scheduler", warmup);
+            var load = new CapsuleerLoadSample(initial.SampledAt, 14, TimeSpan.FromMilliseconds(35), 3, 2, 7.5);
+            string measured = await Render(
+                initial with
+                {
+                    Capsuleers = new(Eden.Gameplay.Capsuleers.CapsuleerRuntimeSummary.Empty, 0),
+                    CapsuleerHistory = [null, load],
+                }
+            );
+            Assert.Contains("AI scheduler", measured);
+            Assert.Contains("35.0 ms", measured);
+            Assert.Contains("<td>3</td>", measured);
+            Assert.Contains("<td>14</td>", measured);
             Assert.Contains("Collecting", warmup);
             Assert.Contains("Resident checkpoint diagnostics are unavailable for this host", warmup);
             Assert.DoesNotContain("No checkpoint has completed", warmup);

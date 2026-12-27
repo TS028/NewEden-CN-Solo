@@ -22,8 +22,7 @@ internal sealed record GodModeJitaMarketStatus(
 
 internal sealed partial class AdministrationOperations
 {
-    private const int JitaFourFourStationId = 60003760;
-    private const long JitaStockManifestItemId = -2;
+    private const int JitaFourFourStationId = JitaMarketStock.StationId;
     private const long JitaStandardSourceBase = 900_000_000L;
 
     internal async Task<GodModeJitaMarketStatus> GetGodModeJitaMarketStatus(ClaimsPrincipal user)
@@ -47,7 +46,7 @@ internal sealed partial class AdministrationOperations
             {
                 var econ = world.Set<SavedWorldEconomy>().Find(WorldEconomySettings.SingletonId);
                 bool progressive = RegionalMarketStore.Enabled(world);
-                var activeKind = ResolveActiveNpcMarketKind(world, econ);
+                var activeKind = ResolveActiveNpcMarketKind(world);
                 string modeLabel = activeKind switch
                 {
                     NpcMarketKind.Standard => "标准市场（EVE Ref 实时快照）",
@@ -66,7 +65,7 @@ internal sealed partial class AdministrationOperations
                     )
                     .ToArray();
 
-                int gmAdded = CustomItemOverrideStore.Read(world, JitaStockManifestItemId)?.Attributes.Count ?? 0;
+                int gmAdded = JitaMarketStock.Read(world)?.Count ?? 0;
                 string stationName = catalog.StationNames.TryGetValue(JitaFourFourStationId, out string? sn)
                     ? sn
                     : "吉他 4-4 · 加达里海军装配车间";
@@ -109,57 +108,39 @@ internal sealed partial class AdministrationOperations
             maxPriceCents
         );
         bool fixedMode = string.Equals(priceMode, "fixed", StringComparison.OrdinalIgnoreCase);
+        var station = catalog.FindStation(JitaFourFourStationId) ?? throw new InvalidDataException("找不到吉他 4-4 空间站。");
+        // Decode the catalog and resolve prices before acquiring the world write lock.
+        var offers = JitaStockOffers(fixedMode, fallbackCents, maxPriceCents).ToArray();
         long now = clock.GetUtcNow().UtcDateTime.ToFileTimeUtc();
         long cutoff = now - TimeSpan.FromDays(MarketDefinitions.NpcOrderDays).Ticks;
 
         using WorldActionScope scope = new(database, TransactionParticipants.None);
         var world = scope.World;
-        using CatalogDbContext db = new(database.CatalogPath);
-        var station = catalog.FindStation(JitaFourFourStationId) ?? throw new InvalidDataException("找不到吉他 4-4 空间站。");
-        var econ = world.Set<SavedWorldEconomy>().Find(WorldEconomySettings.SingletonId);
-        var activeKind = ResolveActiveNpcMarketKind(world, econ);
+        var activeKind = ResolveActiveNpcMarketKind(world);
 
         var existing = world
             .Filter<NpcMarketOrder>(o => o.StationId == station.Id && !o.Bid && o.Kind == activeKind)
             .AsEnumerable()
             .ToDictionary(o => (o.TypeId, o.SourceOrderId));
 
-        Dictionary<int, double> manifest = CustomItemOverrideStore.Read(world, JitaStockManifestItemId)?.Attributes is { Count: > 0 } prev
-            ? new(prev)
-            : [];
+        var manifest = JitaMarketStock.Read(world) ?? [];
 
         int added = 0;
         int updated = 0;
         int skipped = 0;
 
-        foreach (var row in db.Records(CatalogData.Client.Types))
+        foreach (var (id, priceCents) in offers)
         {
-            if (row.Key is <= 0 or > int.MaxValue)
-            {
-                continue;
-            }
-            int id = (int)row.Key;
-            if (!catalog.Items.ContainsKey(id))
-            {
-                continue;
-            }
-            int? mg = row.Value.MarketGroupID is > 0 and <= int.MaxValue ? (int)row.Value.MarketGroupID.Value : null;
-            if (!TestingMarketRules.IsEligible(new(id, row.Value.Published == 1, mg)))
-            {
-                continue;
-            }
-            if (row.Value.Volume is not double vol || !double.IsFinite(vol) || vol < 0)
-            {
-                continue;
-            }
-
             long sourceOrderId = activeKind == NpcMarketKind.Standard ? JitaStandardSourceBase + id : 0;
-            long priceCents = ResolveJitaStockPriceCents(id, row.Value.BasePrice, fixedMode, fallbackCents, maxPriceCents);
 
             if (existing.TryGetValue((id, sourceOrderId), out var order))
             {
                 if (overwriteExisting || order.Remaining <= 0 || order.Issued <= cutoff)
                 {
+                    if (order.Issued == 0)
+                    {
+                        manifest[id] = 1;
+                    }
                     order.PriceCents = priceCents;
                     order.Remaining = stockQuantity;
                     order.Entered = stockQuantity;
@@ -204,7 +185,7 @@ internal sealed partial class AdministrationOperations
             }
         }
 
-        CustomItemOverrideStore.Save(world, JitaStockManifestItemId, new("jita_full_market", manifest));
+        JitaMarketStock.Save(world, manifest);
         world.SaveChanges();
         scope.Commit();
 
@@ -215,37 +196,69 @@ internal sealed partial class AdministrationOperations
     internal async Task<string> ClearGmJitaMarketOrders(ClaimsPrincipal user)
     {
         await Authorize(user);
+        using CatalogDbContext db = new(database.CatalogPath);
+        var native = new PilotMarketStore(database, clock, new MarketChangeSignal()).JitaInstitutionalSells(db);
         using WorldActionScope scope = new(database, TransactionParticipants.None);
         var world = scope.World;
-        var manifest = CustomItemOverrideStore.Read(world, JitaStockManifestItemId)?.Attributes;
+        var manifest = JitaMarketStock.Read(world);
         if (manifest is not { Count: > 0 })
         {
             return "当前没有可撤回的 GM 吉他补货卖单。";
         }
 
         var gmOrders = world
-            .Filter<NpcMarketOrder>(o => o.StationId == JitaFourFourStationId && !o.Bid && o.Remaining > 0)
+            .Filter<NpcMarketOrder>(o => o.StationId == JitaFourFourStationId && !o.Bid && o.Issued > 0)
             .AsEnumerable()
             .Where(o =>
                 manifest.ContainsKey(o.TypeId)
-                && (o.Kind != NpcMarketKind.Standard || o.SourceOrderId == JitaStandardSourceBase + o.TypeId)
+                && (o.Kind switch
+                {
+                    NpcMarketKind.Institutional => o.SourceOrderId == 0 && !native.Contains(o.TypeId),
+                    NpcMarketKind.Standard => o.SourceOrderId == JitaStandardSourceBase + o.TypeId,
+                    NpcMarketKind.Development => o.SourceOrderId == 0,
+                    _ => false,
+                })
             )
             .ToArray();
 
         foreach (var order in gmOrders)
         {
             order.Remaining = 0;
+            order.Issued = 0;
         }
-        CustomItemOverrideStore.Save(world, JitaStockManifestItemId, null);
+        JitaMarketStock.Save(world, null);
         world.SaveChanges();
         scope.Commit();
         return $"已下架 {gmOrders.Length:N0} 条 GM 吉他补货卖单（库存清零以保护交易记录），原版系统订单保持不变。";
     }
 
-    private static NpcMarketKind ResolveActiveNpcMarketKind(WorldAction world, SavedWorldEconomy? econ) =>
+    private static NpcMarketKind ResolveActiveNpcMarketKind(WorldAction world) =>
         world.Settings.Economy.StandardMarket ? NpcMarketKind.Standard
-        : econ is { TestingMarket: false } ? NpcMarketKind.Institutional
+        : PilotMarketStore.UsesInstitutionalOffers(world) ? NpcMarketKind.Institutional
         : NpcMarketKind.Development;
+
+    private IEnumerable<(int TypeId, long PriceCents)> JitaStockOffers(bool fixedMode, long fallbackCents, long maxPriceCents)
+    {
+        using CatalogDbContext db = new(database.CatalogPath);
+        foreach (var row in db.Records(CatalogData.Client.Types))
+        {
+            if (row.Key is <= 0 or > int.MaxValue || !catalog.Items.ContainsKey((int)row.Key))
+            {
+                continue;
+            }
+            int id = (int)row.Key;
+            int? mg = row.Value.MarketGroupID is > 0 and <= int.MaxValue ? (int)row.Value.MarketGroupID.Value : null;
+            if (!TestingMarketRules.IsEligible(new(id, row.Value.Published == 1, mg)))
+            {
+                continue;
+            }
+            if (row.Value.Volume is not double vol || !double.IsFinite(vol) || vol < 0)
+            {
+                continue;
+            }
+            yield return (id, ResolveJitaStockPriceCents(id, row.Value.BasePrice, fixedMode, fallbackCents, maxPriceCents));
+        }
+    }
 
     private static long ResolveJitaStockPriceCents(
         int typeId,

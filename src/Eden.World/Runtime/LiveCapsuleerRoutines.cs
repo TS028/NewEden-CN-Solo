@@ -200,6 +200,11 @@ internal sealed class LiveCapsuleerRoutines(LiveWorld owner, string path)
             foreach (var pilot in capture.Settled)
             {
                 _dirtySettled.Remove(pilot.PilotId);
+                owner.ReleaseProjectedCapsuleer(pilot.PilotId);
+            }
+            foreach (long pilot in pilots)
+            {
+                owner.ReleaseProjectedCapsuleer(pilot);
             }
         }
     }

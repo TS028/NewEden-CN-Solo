@@ -112,6 +112,16 @@ internal sealed class CapsuleerActivitySource(WorldDatabase database, TimeProvid
 
     internal void Wake() => (LiveWorld.Find(database.Path)?.CapsuleerActivity ?? _standalone).Wake();
 
+    // A server using a player radius waits for the first selection. Explicit unattended simulations
+    // (e.g. an isolated replay) can still request their own clock.
+    internal void StartConfiguredSimulation()
+    {
+        if (database.Settings.Capsuleers.SimulationRadiusJumps == CapsuleerPopulationRules.GlobalSimulation)
+        {
+            StartUnattended();
+        }
+    }
+
     internal void StartUnattended()
     {
         var policy = database.Settings.Capsuleers;

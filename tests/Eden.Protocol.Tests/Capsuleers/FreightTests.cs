@@ -204,32 +204,36 @@ public sealed class FreightTests
             disabled.Commit();
         }
         Assert.Equal(0, live.CapsuleerReplayWork.Deliveries);
+        int deliveries = 0;
         live.MeasureBotReplay = true;
         using (var wrongStation = live.Economy.Begin())
         {
             var partial = manifest with { Stacks = [manifest.Stacks[1] with { Quantity = 1 }] };
-            CapsuleerFreight.Deliver(wrongStation, pilot, ship, 60015157, partial);
+            CapsuleerFreight.Deliver(wrongStation, pilot, ship, 60015157, partial, () => deliveries++);
             wrongStation.Commit();
         }
         Assert.Equal(0, live.CapsuleerReplayWork.Deliveries);
         using (var rolledBack = live.Economy.Begin())
         {
-            CapsuleerFreight.Deliver(rolledBack, pilot, ship, destination, manifest);
+            CapsuleerFreight.Deliver(rolledBack, pilot, ship, destination, manifest, () => deliveries++);
             Assert.Equal(0, live.CapsuleerReplayWork.Deliveries);
         }
         Assert.Equal(0, live.CapsuleerReplayWork.Deliveries);
         using (var committed = live.Economy.Begin())
         {
-            CapsuleerFreight.Deliver(committed, pilot, ship, destination, manifest);
+            CapsuleerFreight.Deliver(committed, pilot, ship, destination, manifest, () => deliveries++);
             Assert.Equal(0, live.CapsuleerReplayWork.Deliveries);
+            Assert.Equal(0, deliveries);
             committed.Commit();
         }
+        Assert.Equal(1, deliveries);
         Assert.Equal(1, live.CapsuleerReplayWork.Deliveries);
         using (var empty = live.Economy.Begin())
         {
-            CapsuleerFreight.Deliver(empty, pilot, ship, destination, manifest);
+            CapsuleerFreight.Deliver(empty, pilot, ship, destination, manifest, () => deliveries++);
             empty.Commit();
         }
+        Assert.Equal(1, deliveries);
         Assert.Equal(1, live.CapsuleerReplayWork.Deliveries);
     }
 

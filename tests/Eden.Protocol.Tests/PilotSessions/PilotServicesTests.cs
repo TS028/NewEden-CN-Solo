@@ -1080,6 +1080,7 @@ public sealed class PilotServicesTests
                 "CallRsp",
                 "SessionChangeNotification",
                 "CallRsp",
+                "Notification",
                 "CallRsp",
                 "Notification",
             },
@@ -1090,9 +1091,14 @@ public sealed class PilotServicesTests
         var payload = BlueRead.Bytes(BlueRead.Tuple(state[4], 1)[0]);
         Assert.True(payload.AsSpan().IndexOf(BitConverter.GetBytes(ship)) >= 0);
         Assert.Null(Result(packets[6]));
-        var notification = BlueRead.Tuple(packets[8].State, 14);
-        var destination = Assert.IsType<BlueInstance>(notification[2]);
-        Assert.Equal("DoDestinyUpdate", BlueRead.Tuple(destination.State, 4)[1]);
+        Assert.Equal("OnInvulunOnUndockingUpdated", NoticeName(packets[7]));
+        Assert.Equal("DoDestinyUpdate", NoticeName(packets[9]));
+
+        static string NoticeName(BlueInstance packet)
+        {
+            var destination = Assert.IsType<BlueInstance>(BlueRead.Tuple(packet.State, 14)[2]);
+            return BlueRead.Text(BlueRead.Tuple(destination.State, 4)[1]);
+        }
     }
 
     private static Task<List<BlueInstance>> ExchangeAsync(string service, string method, object?[] args, long sessionId) =>

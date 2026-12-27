@@ -1961,6 +1961,7 @@ public sealed partial class CapsuleerAmmunitionSupplyTests
         PrepareCatalog(fixture);
         PrepareMinerTwoCatalog(fixture);
         PrepareMercoxitRoute(fixture);
+        RemoveUnpricedFixtureMaterials(fixture);
         UseLocalOrders(fixture);
         WorldInitialization.Initialize(fixture.Database, fixture.Clock);
         using (var provisioner = new CapsuleerProvisioner(fixture.Database, fixture.Clock))

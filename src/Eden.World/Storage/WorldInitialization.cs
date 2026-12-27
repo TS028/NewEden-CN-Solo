@@ -103,6 +103,7 @@ public static class WorldInitialization
         var market = new PilotMarketStore(database, clock ?? TimeProvider.System, new MarketChangeSignal());
         using (SessionPerformance.Phase("startup.marketExpiry"))
         {
+            JitaMarketStock.Restore(world, database, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime.ToFileTimeUtc());
             while (market.Expire() > 0)
             {
                 // Reconcile all overdue escrow once before admitting connections.

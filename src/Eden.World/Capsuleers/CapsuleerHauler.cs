@@ -202,6 +202,11 @@ internal sealed partial class CapsuleerHauler(
     internal bool IsRatting =>
         Live?.HaulerCheckpoints.GetValueOrDefault(pilotId)?.Work.Ratting is not null || _loaded && Work.Ratting is not null;
 
+    internal bool StartedDocked { get; private set; }
+    internal long CompletedDeliveries { get; private set; }
+    internal long LastDeliveredSequence { get; private set; }
+    internal FreightManifest? LastDeliveredCargo { get; private set; }
+
     internal bool HasJourney => _loaded && Work.Journey is not null;
 
     internal int SystemId
@@ -416,6 +421,7 @@ internal sealed partial class CapsuleerHauler(
                 Load();
             }
         }
+        StartedDocked = Pilot.Position is null;
         bool canWork = CanWorkHere;
         bool capsule = Pilot.ShipGroupId == FleetDefinitions.CapsuleGroup;
         if (
@@ -565,7 +571,7 @@ internal sealed partial class CapsuleerHauler(
                     _operation,
                     database,
                     Pilot,
-                    Work.Defense,
+                    defended.AttackerShipId,
                     Work.Ratting is { } activity ? activity.Belts[activity.BeltIndex] : Work.TargetId,
                     Work.ActiveTicks
                 );
@@ -1105,6 +1111,7 @@ internal sealed partial class CapsuleerHauler(
     private void TradeAndLaunch(CombatAnomaly? scoutedAnomaly)
     {
         using var phase = SessionPerformance.Phase("traffic.tradeAndLaunch");
+        ReturnInterruptedMiningFreight();
         if (InActiveGang && TryGangDeparture())
         {
             return;
@@ -1231,31 +1238,27 @@ internal sealed partial class CapsuleerHauler(
         }
         var freight = Work.Freight;
         int destination = Pilot.StationId == _route.DestinationStationId ? _route.SourceStationId : _route.DestinationStationId;
-        if (
+        bool regularShipment =
             freight?.Destination == Pilot.StationId
             || upgraded
             || (
                 freight is null
                 && Pilot.ShipGroupId == (int)HullClass.Hauler
                 && _operation.World.Set<SavedTrafficIdentity>().Find(pilotId) is not null
-            )
-        )
+            );
+        if (regularShipment || freight is null or { Stacks.Length: 0 })
         {
-            if (freight is not null)
+            if (regularShipment && freight is not null)
             {
                 bool intact = EscortedFreightIntact(freight);
-                CapsuleerFreight.Deliver(_operation.World, pilotId, Pilot.ShipId, Pilot.StationId, freight);
+                DeliverFreight(_operation.World, freight);
                 DeliverRegionalShipment(intact);
             }
-            freight = CapsuleerFreight.Load(
-                _operation.World,
-                _operation.Catalog,
-                pilotId,
-                Pilot.ShipId,
-                Pilot.ShipTypeId,
-                destination,
-                checked((freight?.Sequence ?? -1) + 1)
-            );
+            long sequence = checked((freight?.Sequence ?? -1) + 1);
+            var mined = LoadMiningFreight(destination, sequence);
+            freight = mined ?? (regularShipment
+                ? CapsuleerFreight.Load(_operation.World, _operation.Catalog, pilotId, Pilot.ShipId, Pilot.ShipTypeId, destination, sequence)
+                : freight);
         }
         _work = Work with
         {
@@ -1279,6 +1282,26 @@ internal sealed partial class CapsuleerHauler(
         _navigation.SetVelocity(launch.Velocity);
         RefreshObjects();
         BeginTravel();
+    }
+
+    // The next manifest may already be on board when the transaction publishes its callbacks.
+    private void DeliverFreight(WorldAction world, FreightManifest manifest)
+    {
+        // Keep the escort's intact check against the original manifest and report only the surviving units.
+        if (
+            manifest is { MiningCargo: not null, Stacks: [var stack] }
+            && world.Set<OwnedItem>().Find(stack.ItemId) is { } held
+            && held.Quantity < stack.Quantity
+        )
+        {
+            manifest = manifest with { Stacks = [stack with { Quantity = held.Quantity }] };
+        }
+        CapsuleerFreight.Deliver(world, pilotId, Pilot.ShipId, Pilot.StationId, manifest, () =>
+        {
+            CompletedDeliveries++;
+            LastDeliveredSequence = manifest.Sequence;
+            LastDeliveredCargo = manifest.MiningCargo is null ? null : manifest;
+        });
     }
 
     private void Wait(string reason, int seconds = HaulingRules.PollSeconds) =>

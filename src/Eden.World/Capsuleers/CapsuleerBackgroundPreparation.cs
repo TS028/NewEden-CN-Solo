@@ -25,6 +25,7 @@ internal sealed class CapsuleerBackgroundPreparation(
     private readonly Dictionary<CapsuleerScheduler.InboundPreparation, CapsuleerRetry> _inboundRetries = [];
     private readonly long _started = clock.GetTimestamp();
     private Queue<Queue<int>>? _unvisitedSystems;
+    private CapsuleerRange? _preparedRange;
     private int _lastSystem;
 
     private long NowTicks => clock.GetElapsedTime(_started).Ticks;
@@ -42,18 +43,25 @@ internal sealed class CapsuleerBackgroundPreparation(
             if (!human.Active)
             {
                 _inboundRetries.Clear();
-                if (_unvisitedSystems is null)
-                {
-                    _systemRetries.Clear();
-                }
+                _preparedRange = null;
+                _unvisitedSystems = null;
+                _systemRetries.Clear();
                 return new(ReadProgress(occupied), null, true);
             }
-            if (_unvisitedSystems is null && policy.Enabled && policy.PrepareUnvisitedSystems && LiveWorld.Find(database.Path) is not null)
+            if (policy.Enabled && policy.PrepareUnvisitedSystems && LiveWorld.Find(database.Path) is { } live)
             {
-                _unvisitedSystems = UnvisitedStations(policy);
+                int radius = human.RunsWithoutPlayers && occupied.Count == 0
+                    ? CapsuleerPopulationRules.GlobalSimulation : policy.SimulationRadiusJumps;
+                if (_preparedRange is null || _preparedRange.Radius != radius || !_preparedRange.Observed.SetEquals(occupied))
+                {
+                    var published = live.CurrentCapsuleerRange;
+                    _preparedRange = published.Radius == radius && published.Observed.SetEquals(occupied)
+                        ? published : CapsuleerRange.Create(database.Catalog, human, radius);
+                    _unvisitedSystems = UnvisitedStations(policy, _preparedRange);
+                }
             }
             var inboundRequests = scheduler.InboundPreparations();
-            foreach (int system in _systemRetries.Keys.Where(system => _unvisitedSystems is null && !occupied.Contains(system)).ToArray())
+            foreach (int system in _systemRetries.Keys.Where(system => !occupied.Contains(system) && _preparedRange?.Contains(system) != true).ToArray())
             {
                 _systemRetries.Remove(system);
             }
@@ -134,7 +142,7 @@ internal sealed class CapsuleerBackgroundPreparation(
                 var turn = _provisioner.PrepareBackgroundSystem(
                     target,
                     synchronization,
-                    () => foreground ? activity.Read().ActiveSystems.Contains(target) : activity.Read().Active,
+                    () => StillInRange(target, foreground),
                     cancellationToken
                 );
                 if (turn is null)
@@ -177,12 +185,22 @@ internal sealed class CapsuleerBackgroundPreparation(
         }
     }
 
-    private Queue<Queue<int>> UnvisitedStations(CapsuleerPopulationPolicy policy)
+    private bool StillInRange(int system, bool foreground)
+    {
+        var current = activity.Read();
+        return current.Active && (foreground ? current.ActiveSystems.Contains(system)
+            : _preparedRange is { } range && range.Observed.SetEquals(current.ActiveSystems) && range.Contains(system));
+    }
+
+    private Queue<Queue<int>> UnvisitedStations(CapsuleerPopulationPolicy policy, CapsuleerRange range)
     {
         var definitions = database.Catalog;
         var preparation = policy.PreparationRoutine;
-        var stations = definitions
-            .SystemPolitics.Where(entry =>
+        var politics = definitions.SystemPolitics;
+        IEnumerable<KeyValuePair<int, CatalogSystemPolitics>> candidates = range.Global
+            ? politics
+            : range.Systems.Where(politics.ContainsKey).Select(id => KeyValuePair.Create(id, politics[id]));
+        var stations = candidates.Where(entry =>
                 entry.Value.Security is >= -1 and <= 1
                 && !definitions.StationsInSystem(entry.Key).IsEmpty
                 && policy.CanWork(definitions, entry.Key)

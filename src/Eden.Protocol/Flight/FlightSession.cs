@@ -75,6 +75,8 @@ internal sealed partial class FlightSession(
     internal const int ArrivalDurationTicks = FlightTravel.ArrivalDurationTicks;
     internal const int JumpDurationTicks = FlightTravel.JumpDurationTicks;
     internal const int TranslocationDurationTicks = FlightTravel.TranslocationDurationTicks;
+    private const int AbyssalEntryTimeoutTicks = 3;
+    private int? _abyssalEntryDeadline;
 
     private static long s_lastConnectionId;
     private readonly long _connectionId = Interlocked.Increment(ref s_lastConnectionId);
@@ -1091,6 +1093,7 @@ internal sealed partial class FlightSession(
 
     private void LeaveSpace(bool keepBallpark = false, bool keepShieldPassword = false)
     {
+        _abyssalEntryDeadline = null;
         if (!keepShieldPassword)
         {
             starbaseShields?.ClearShipPassword(Pilot.PilotId, Pilot.ShipId);
@@ -1254,6 +1257,21 @@ internal sealed partial class FlightSession(
             }
         }
     }
+
+    // Build 3662168 clears the origin grid asynchronously. Let the destination bind or
+    // ClientIsReady establish the first park. A silent client still needs a bounded fallback.
+    internal void BeginAbyssalEntry() => _abyssalEntryDeadline = Stamp + AbyssalEntryTimeoutTicks;
+
+    internal bool AwaitingAbyssalEntry => _abyssalEntryDeadline.HasValue;
+
+    internal bool AbyssalEntryDue => _abyssalEntryDeadline is int deadline && (InBallpark || Stamp >= deadline);
+
+    internal void EndAbyssalEntry() => _abyssalEntryDeadline = null;
+
+    internal bool HasAbyssalRoomScene =>
+        InBallpark
+        && AbyssalRules.IsSystem(Pilot.SystemId)
+        && Scene.Objects.Any(body => body.Abyssal is { Trace: false, Environment: false, FilamentTypeId: > 0 });
 
     internal void RelocateAbyssal(DockedPilot destination, IReadOnlyList<StaticSpaceObject> objects)
     {

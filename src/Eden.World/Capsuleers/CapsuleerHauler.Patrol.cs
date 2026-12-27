@@ -41,6 +41,7 @@ internal sealed partial class CapsuleerHauler
             || !HasPvpShip
             || Work.Journey?.Kind == TrafficJourneyKind.GangRally
             || Work.Gang is { Phase: not RoamingGangPhase.Complete, Regional.Objective: RegionalObjective.Screen }
+            || Work.Gang is { Phase: not RoamingGangPhase.Complete, Regional.Distress: not null }
             || OnNullsecExpedition && !expedition
             || Work.Journey?.Kind == TrafficJourneyKind.PvpShopping
             || Work.Retreating
@@ -130,7 +131,10 @@ internal sealed partial class CapsuleerHauler
         var solo = gang is null ? database.Settings.Capsuleers.Patrol : null;
         double pursuitMeters = solo?.SoloPursuitMeters ?? PatrolRules.PursuitMeters;
         var order = gang?.Regional;
-        if (gang is { Regional.Objective: RegionalObjective.Screen, Phase: not RoamingGangPhase.Hunting })
+        if (
+            gang is { Regional.Objective: RegionalObjective.Screen, Phase: not RoamingGangPhase.Hunting }
+            || gang is { Regional.Distress: not null, Phase: not RoamingGangPhase.Hunting }
+        )
         {
             return null;
         }

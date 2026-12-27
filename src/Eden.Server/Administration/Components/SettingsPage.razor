@@ -457,6 +457,67 @@ else
                                             Changed="StateHasChanged" />
                         <PlayerBotSettings Form="Form" />
                     </section>
+                    <section id="settings-Hypernet" class="settings-panel" aria-labelledby="heading-Hypernet"
+                             hidden="@(Workspace.Activity != SettingsActivity.Hypernet)">
+                        <div class="settings-panel-heading">
+                            <h2 id="heading-Hypernet">HyperNet Relay</h2>
+                            <p class="muted">Configure simulated AI HyperNet listings, item tiers, station regions and ticket purchases.</p>
+                        </div>
+                        <section class="card settings-group">
+                            <h3>AI offers &amp; purchases</h3>
+                            <div class="settings-fields">
+                                <SettingField Label="Simulated HyperNet offers and purchases"
+                                              Help="Lets simulated pilots list public HyperNet offers and buy one or more HyperNodes on public offers, including player listings.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetEnabled" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="Target active AI HyperNet offers"
+                                              Help="Maximum number of active public HyperNet offers kept open by AI pilots (0 to 200).">
+                                    <Control Context="field"><InputNumber id="@field.Input" @bind-Value="Form.BotHypernetTargetActiveOffers" min="0" max="200" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="AI HyperNet listing interval (seconds)"
+                                              Help="Average time between new AI HyperNet listings when below the target count.">
+                                    <Control Context="field"><InputNumber id="@field.Input" @bind-Value="Form.BotHypernetListingIntervalSeconds" min="5" max="3600" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="AI HyperNet purchase interval (seconds)"
+                                              Help="Average time between AI HyperNode purchase attempts on open public offers.">
+                                    <Control Context="field"><InputNumber id="@field.Input" @bind-Value="Form.BotHypernetPurchaseIntervalSeconds" min="3" max="3600" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="Max HyperNodes per AI purchase"
+                                              Help="Upper limit on how many HyperNodes an AI pilot can buy in a single turn (1 to 64).">
+                                    <Control Context="field"><InputNumber id="@field.Input" @bind-Value="Form.BotHypernetMaximumTicketsPerPurchase" min="1" max="64" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="Max accepted HyperNet markup (%)"
+                                              Help="AI pilots skip public offers priced above this percentage of estimated market value (50 to 500%).">
+                                    <Control Context="field"><InputNumber id="@field.Input" @bind-Value="Form.BotHypernetMaximumAcceptedMarkupPercent" min="50" max="500" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                            </div>
+                        </section>
+                        <section class="card settings-group">
+                            <h3>Item pool &amp; listing stations</h3>
+                            <div class="settings-fields">
+                                <SettingField Label="List rare faction and storyline ships"
+                                              Help="Includes faction, pirate, navy and storyline hulls in AI HyperNet listings.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetIncludeRareShips" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="List capitals, supercapitals and freighters"
+                                              Help="Includes dreadnoughts, carriers, force auxiliaries, freighters, jump freighters, supercarriers and titans.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetIncludeCapitals" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="List deadspace modules"
+                                              Help="Includes deadspace-tier modules in AI HyperNet listings.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetIncludeDeadspaceModules" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="List officer modules"
+                                              Help="Includes officer-tier modules in AI HyperNet listings.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetIncludeOfficerModules" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                                <SettingField Label="Allow lowsec and nullsec listing stations"
+                                              Help="Spreads listings across lowsec and nullsec NPC stations, where capitals and supercapitals preferentially appear.">
+                                    <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.BotHypernetIncludeLowsecAndNullsecStations" aria-describedby="@field.Help" /></Control>
+                                </SettingField>
+                            </div>
+                        </section>
+                    </section>
                     <section id="settings-Advanced" class="settings-panel" aria-labelledby="heading-Advanced"
                              hidden="@(Workspace.Activity != SettingsActivity.Advanced)">
                         <div class="settings-panel-heading">

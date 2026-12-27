@@ -1,8 +1,11 @@
+using Eden.Data.World.Capsuleers;
 using Eden.Data.World.Characters;
 using Eden.Data.World.Industry;
 using Eden.Data.World.Inventory;
 using Eden.Data.World.Market;
+using Eden.Gameplay.Capsuleers;
 using Eden.Gameplay.Characters;
+using Eden.Gameplay.Configuration;
 using Eden.Gameplay.Industry;
 using Eden.Gameplay.Inventory;
 using Eden.Gameplay.Market;
@@ -12,6 +15,7 @@ using Eden.Protocol.Market;
 using Eden.Protocol.PilotSessions;
 using Eden.Protocol.Serialization;
 using Eden.Protocol.Transport;
+using Eden.Server.Administration;
 using Eden.World.Catalog;
 using Eden.World.Characters;
 using Eden.World.Market;
@@ -452,5 +456,295 @@ public sealed class HypernetTests
         world.Add(new PilotWallet { PilotId = Buyer, Cents = Funding });
         setup.Commit();
         return (itemId, coreId);
+    }
+
+    [Fact]
+    public void AiCapsuleersCreateValidCapitalOfferInLowsecAndPlayerCanWinAndClaim()
+    {
+        TestClock clock = new();
+        using TestWorld fixture = new(clock: clock, simulationObjects: false);
+        var db = ConfigureCatalog(fixture);
+        using (CatalogDbContext catalog = new(db.CatalogPath, writable: true))
+        {
+            catalog.Database.ExecuteSqlRaw(
+                """
+                INSERT OR IGNORE INTO ItemCategory(Id,Name) VALUES (6,'Ship');
+                INSERT OR IGNORE INTO ItemGroup(Id,Name,CategoryId) VALUES (659,'Supercarrier',6);
+                INSERT OR IGNORE INTO ItemType(Id,Name,GroupId) VALUES (23919,'Aeon',659);
+                INSERT OR IGNORE INTO Region(Id,Name) VALUES (10000033,'The Citadel');
+                INSERT OR IGNORE INTO Constellation(Id,Name,RegionId) VALUES (20000412,'Okkelen',10000033);
+                INSERT OR IGNORE INTO SolarSystem(Id,Name,ConstellationId) VALUES (30002813,'Tama',20000412);
+                INSERT OR IGNORE INTO Station(Id,TypeId,OwnerId,SolarSystemId,OperationId,OrbitId,X,Y,Z)
+                    SELECT 60015000,TypeId,OwnerId,30002813,OperationId,OrbitId,X,Y,Z FROM Station WHERE Id=60003760;
+                INSERT OR REPLACE INTO SourceRecord(Dataset,Key,Data) VALUES
+                    ('client/types','23919',json_object('published',1,'volume',1000000,'marketGroupID',1,'basePrice',2500000000)),
+                    ('client/solarsystemcontent','30000142',json_object('security',0.95,'factionID',500001)),
+                    ('client/solarsystemcontent','30002813',json_object('security',0.28,'factionID',500001));
+                """
+            );
+        }
+        var config = new Eden.World.Configuration.WorldConfigurationStore(db, clock);
+        var state = config.Read();
+        config.Save(
+            state.Generation,
+            state.Active.Draft with
+            {
+                Settings = state.Active.Draft.Settings with
+                {
+                    Capsuleers = state.Active.Draft.Settings.Capsuleers with
+                    {
+                        Enabled = true,
+                        Hypernet = CapsuleerHypernetPolicy.Default with
+                        {
+                            Enabled = true,
+                            TargetActiveOffers = 1,
+                            ListingIntervalSeconds = 10,
+                            PurchaseIntervalSeconds = 3600,
+                            IncludeRareShips = false,
+                            IncludeCapitals = true,
+                            IncludeDeadspaceModules = false,
+                            IncludeOfficerModules = false,
+                            IncludeLowsecAndNullsecStations = true,
+                        },
+                    },
+                },
+            },
+            "admin"
+        );
+        WorldInitialization.Initialize(db);
+        using LiveWorld live = new(db, clock, combatObjects: false, simulationObjects: false);
+        using (WorldActionScope setup = new(db))
+        {
+            setup.World.Add(new SavedCapsuleerPopulation { SystemId = 30002813, HomeStationId = 60015000 });
+            setup.World.Add(
+                new SavedCapsuleerAgent
+                {
+                    PilotId = Seller,
+                    CommunitySystemId = 30002813,
+                    Career = CapsuleerCareer.Hauling,
+                    Slot = 0,
+                    StartingCents = 0,
+                }
+            );
+            setup.World.Add(new PilotWallet { PilotId = Buyer, Cents = 500_000_000_000_00L });
+            setup.Commit();
+        }
+
+        HypernetSimulationState sim = new();
+        sim.SchedulePurchase(long.MaxValue);
+        HypernetStore store = new(db, new(), clock, sim);
+        Assert.Equal(1, store.Simulate());
+
+        var offer = Assert.Single(store.Browse(Buyer, new()));
+        Assert.Equal(23919, offer.Draft.TypeId);
+        Assert.Equal(60015000, offer.Draft.StationId);
+        Assert.Equal(Seller, offer.Draft.OwnerId);
+        Assert.False(offer.Draft.Private);
+
+        var completed = store.Buy(Buyer, offer.Id, offer.Draft.TicketCount, null).Offer;
+        Assert.Equal(HypernetStatus.Unclaimed, completed.Status);
+        Assert.Equal(Buyer, completed.Winner?.OwnerId);
+        var delivered = store.Claim(Buyer, offer.Id);
+        Assert.Equal(HypernetStatus.Delivered, delivered.Offer.Status);
+        Assert.Equal(23919, Assert.Single(delivered.InventoryChanges).Item.TypeId);
+        Assert.Equal(Buyer, delivered.InventoryChanges[0].Item.OwnerId);
+    }
+
+    [Fact]
+    public void AiCapsuleersBuyFairPublicOffersAndSkipOverpricedAndPrivateOffers()
+    {
+        TestClock clock = new();
+        using TestWorld fixture = new(clock: clock, simulationObjects: false);
+        var db = ConfigureCatalog(fixture);
+        using (CatalogDbContext catalog = new(db.CatalogPath, writable: true))
+        {
+            catalog.Database.ExecuteSqlRaw(
+                """
+                INSERT OR REPLACE INTO SourceRecord(Dataset,Key,Data) VALUES
+                    ('client/types','215',json_object('published',1,'volume',0.01,'marketGroupID',1,'basePrice',100000));
+                """
+            );
+        }
+        var config = new Eden.World.Configuration.WorldConfigurationStore(db, clock);
+        var state = config.Read();
+        config.Save(
+            state.Generation,
+            state.Active.Draft with
+            {
+                Settings = state.Active.Draft.Settings with
+                {
+                    Capsuleers = state.Active.Draft.Settings.Capsuleers with
+                    {
+                        Enabled = true,
+                        Hypernet = CapsuleerHypernetPolicy.Default with
+                        {
+                            Enabled = true,
+                            TargetActiveOffers = 0,
+                            ListingIntervalSeconds = 3600,
+                            PurchaseIntervalSeconds = 5,
+                            MaximumTicketsPerPurchase = 8,
+                            MaximumAcceptedMarkupPercent = 135,
+                        },
+                    },
+                },
+            },
+            "admin"
+        );
+        WorldInitialization.Initialize(db);
+        using LiveWorld live = new(db, clock, combatObjects: false, simulationObjects: false);
+        (long fairItem, long fairCore) = Seed(db);
+        long overItem;
+        long overCore;
+        long privItem;
+        long privCore;
+        using (WorldActionScope setup = new(db))
+        {
+            var world = setup.World;
+            overItem = world.NextItemId();
+            overCore = world.NextItemId();
+            privItem = world.NextItemId();
+            privCore = world.NextItemId();
+            foreach (var (id, type, qty) in new[] { (overItem, Ammo, 1), (overCore, HypernetRules.CoreTypeId, 50), (privItem, Ammo, 1), (privCore, HypernetRules.CoreTypeId, 2) })
+            {
+                world.Add(
+                    new OwnedItem
+                    {
+                        Id = id,
+                        OwnerId = Seller,
+                        LocationId = Station,
+                        FlagId = (int)InventoryFlag.Hangar,
+                        TypeId = type,
+                        Quantity = qty,
+                    }
+                );
+            }
+            world.Add(new SavedCapsuleerPopulation { SystemId = 30000142, HomeStationId = Station });
+            world.Add(
+                new SavedCapsuleerAgent
+                {
+                    PilotId = Buyer,
+                    CommunitySystemId = 30000142,
+                    Career = CapsuleerCareer.Hauling,
+                    Slot = 0,
+                    StartingCents = 0,
+                }
+            );
+            setup.Commit();
+        }
+
+        HypernetStore store = new(db, new(), clock);
+        var fair = store.Create(Seller, new(Seller, fairItem, Ammo, Station, fairCore, Station, 8, 12_500, false)).Offer;
+        var overpriced = store.Create(Seller, new(Seller, overItem, Ammo, Station, overCore, Station, 8, 1_000_000, false)).Offer;
+        var priv = store.Create(Seller, new(Seller, privItem, Ammo, Station, privCore, Station, 8, 12_500, true)).Offer;
+
+        Assert.True(store.Simulate() >= 1);
+        Assert.InRange(store.Find(Seller, fair.Id)!.Tickets.Count, 1, 8);
+        Assert.Empty(store.Find(Seller, overpriced.Id)!.Tickets);
+        Assert.Empty(store.Find(Seller, priv.Id)!.Tickets);
+    }
+
+    [Fact]
+    public void AiLossStreakCausesTiltedBotToBuyLargerTicketBatchesAndResetsOnWin()
+    {
+        HypernetSimulationState state = new();
+        HashSet<long> bots = [Seller, Buyer];
+        for (int i = 0; i < 4; i++)
+        {
+            state.RecordOutcome(Seller, [Seller, Buyer], bots);
+        }
+        Assert.Equal(4, state.GetLossStreak(Buyer));
+        Assert.Equal(0, state.GetLossStreak(Seller));
+        Assert.Equal(Buyer, state.PickTiltedBot(bots));
+        int tiltedBuy = HypernetStore.PickPurchaseCount(maxBuy: 8, remaining: 8, lossStreak: state.GetLossStreak(Buyer));
+        Assert.InRange(tiltedBuy, 4, 8);
+
+        state.RecordOutcome(Buyer, [Seller, Buyer], bots);
+        Assert.Equal(0, state.GetLossStreak(Buyer));
+        Assert.Equal(1, state.GetLossStreak(Seller));
+        Assert.Null(state.PickTiltedBot(bots));
+    }
+
+    [Fact]
+    public void FactionSupercapitalsAreMuchRarerThanStandardSupercarriersInBotPool()
+    {
+        TestClock clock = new();
+        using TestWorld fixture = new(clock: clock, simulationObjects: false);
+        var db = ConfigureCatalog(fixture);
+        using (CatalogDbContext writable = new(db.CatalogPath, writable: true))
+        {
+            writable.Database.ExecuteSqlRaw(
+                """
+                INSERT OR IGNORE INTO ItemCategory(Id,Name) VALUES (6,'Ship');
+                INSERT OR IGNORE INTO ItemGroup(Id,Name,CategoryId) VALUES (659,'Supercarrier',6);
+                INSERT OR IGNORE INTO ItemType(Id,Name,GroupId) VALUES (23919,'Aeon',659),(42132,'Vendetta',659);
+                INSERT OR IGNORE INTO Region(Id,Name) VALUES (10000033,'The Citadel');
+                INSERT OR IGNORE INTO Constellation(Id,Name,RegionId) VALUES (20000412,'Okkelen',10000033);
+                INSERT OR IGNORE INTO SolarSystem(Id,Name,ConstellationId) VALUES (30002813,'Tama',20000412);
+                INSERT OR IGNORE INTO Station(Id,TypeId,OwnerId,SolarSystemId,OperationId,OrbitId,X,Y,Z)
+                    SELECT 60015000,TypeId,OwnerId,30002813,OperationId,OrbitId,X,Y,Z FROM Station WHERE Id=60003760;
+                INSERT OR REPLACE INTO SourceRecord(Dataset,Key,Data) VALUES
+                    ('client/types','23919',json_object('published',1,'volume',1000000,'marketGroupID',1,'metaGroupID',1,'basePrice',25000000000)),
+                    ('client/types','42132',json_object('published',1,'volume',1000000,'metaGroupID',4,'basePrice',120000000000)),
+                    ('client/solarsystemcontent','30002813',json_object('security',0.28,'factionID',500001));
+                """
+            );
+        }
+        using CatalogDbContext catalog = new(db.CatalogPath);
+        var pool = HypernetBotPool.Get(catalog);
+        var policy = CapsuleerHypernetPolicy.Default with
+        {
+            IncludeRareShips = false,
+            IncludeCapitals = true,
+            IncludeDeadspaceModules = false,
+            IncludeOfficerModules = false,
+            IncludeLowsecAndNullsecStations = true,
+        };
+        int standardCount = 0;
+        int factionCount = 0;
+        for (int i = 0; i < 400; i++)
+        {
+            var pick = pool.PickListing(policy)!;
+            if (pick.Item.TypeId == 23919)
+            {
+                standardCount++;
+            }
+            else if (pick.Item.TypeId == 42132)
+            {
+                factionCount++;
+            }
+        }
+        Assert.True(standardCount > factionCount * 3, $"Expected standard supercarriers ({standardCount}) to dominate faction ({factionCount}).");
+    }
+
+    [Fact]
+    public void HypernetPolicyRoundTripsThroughSettingsFormAndValidatesRanges()
+    {
+        WorldSettings defaults = new();
+        WorldSettings tuned = defaults with
+        {
+            Capsuleers = defaults.Capsuleers with
+            {
+                Hypernet = new()
+                {
+                    Enabled = false,
+                    TargetActiveOffers = 48,
+                    ListingIntervalSeconds = 60,
+                    PurchaseIntervalSeconds = 20,
+                    MaximumTicketsPerPurchase = 8,
+                    MaximumAcceptedMarkupPercent = 180,
+                    IncludeRareShips = false,
+                    IncludeCapitals = false,
+                    IncludeDeadspaceModules = false,
+                    IncludeOfficerModules = false,
+                    IncludeLowsecAndNullsecStations = false,
+                },
+            },
+        };
+        var baseline = SettingsForm.From(defaults).Build();
+        var built = SettingsForm.From(tuned).Build();
+        Assert.Equal(tuned.Capsuleers.Hypernet, built.Capsuleers.Hypernet);
+        Assert.Equal(11, ConfigurationDisplay.Compare(new() { Settings = baseline }, new() { Settings = built }).Count);
+        Assert.Throws<InvalidDataException>(() => (CapsuleerHypernetPolicy.Default with { TargetActiveOffers = 201 }).Validate());
+        Assert.Throws<InvalidDataException>(() => (CapsuleerHypernetPolicy.Default with { MaximumAcceptedMarkupPercent = 49 }).Validate());
     }
 }

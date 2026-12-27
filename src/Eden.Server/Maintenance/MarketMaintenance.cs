@@ -82,6 +82,7 @@ internal sealed class MarketMaintenance(
         if (hypernet is not null)
         {
             Run("HyperNet offer expiry", hypernet.Expire);
+            Run("AI HyperNet simulation", () => hypernet.Simulate());
         }
         if (resources is not null && clock.GetUtcNow() >= _nextResourceCheck)
         {

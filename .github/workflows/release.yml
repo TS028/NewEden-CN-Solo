@@ -52,6 +52,33 @@ jobs:
           & ./launcher/scripts/build-release.ps1 @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check the actual archive before uploading
+        shell: python
+        run: |
+          import re, zipfile
+          from pathlib import Path
+
+          archive, = Path('release-dist').glob('*.zip')
+          prefix = archive.stem + '/'
+          private = re.compile(
+              rb'(?i)[a-z]:[/\\]+(?:users|documents and settings)[/\\]+'
+              rb'|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----'
+              rb'|(?<![a-z0-9_])(?:github_pat_|gh[pousr]_)[a-z0-9_]{30,}'
+              rb'|://[^/:\s]{1,64}:[^/@\s]{3,128}@'
+          )
+          with zipfile.ZipFile(archive) as z:
+              for info in z.infolist():
+                  name = info.filename
+                  if not name.startswith(prefix) or '..' in name.split('/') or '\\' in name or ':' in name:
+                      raise SystemExit('Unexpected archive entry')
+                  payload = z.read(info)
+                  # Scan both UTF-16 byte alignments without joining independent strings.
+                  wide = b'\x00' in payload and (private.search(payload[::2]) or private.search(payload[1::2]))
+                  if payload.startswith(b'SQLite format 3\x00') or wide or private.search(payload):
+                      raise SystemExit('Potential sensitive data detected. Publication stopped.')
+              if z.read(prefix + 'RELEASE_NOTES.md') != Path('RELEASE_NOTES.md').read_bytes():
+                  raise SystemExit('Packaged release notes differ from the checkout')
+
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
@@ -76,7 +103,15 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem -LiteralPath release-assets -File -Filter *.zip | Sort-Object Name
-          if (-not $files) { throw 'No release zip files found.' }
+          if ($files.Count -ne 2) { throw 'Both Windows packages are required.' }
+          $notes = Join-Path (Get-Location) 'release-notes.md'
+          $archive = [IO.Compression.ZipFile]::OpenRead($files[0].FullName)
+          try {
+            $entry = $archive.GetEntry($files[0].BaseName + '/RELEASE_NOTES.md')
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $notes)
+          } finally {
+            $archive.Dispose()
+          }
           $lines = foreach ($file in $files) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($file.Name)"
@@ -93,5 +128,6 @@ jobs:
         run: |
           $assets = @(Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name | ForEach-Object { $_.FullName })
           if ($assets.Count -eq 0) { throw 'No release assets found.' }
-          & gh release create $env:TAG_NAME @assets --title "NewEden-CN-Solo $($env:TAG_NAME)" --generate-notes
+          [string[]]$flags = if ($env:TAG_NAME -match '^v\d+\.\d+\.\d+$') { @('--latest') } else { @('--prerelease', '--latest=false') }
+          & gh release create $env:TAG_NAME @assets --verify-tag --title "NewEden-CN-Solo $($env:TAG_NAME)" --notes-file release-notes.md @flags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

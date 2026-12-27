@@ -74,6 +74,7 @@ internal static class ConfigurationDisplay
         ["progression.grantStartingEquipment"] = "Starting equipment for new pilots",
         ["capsuleers.enabled"] = "Player bots",
         ["capsuleers.activePilotCap"] = "Active bot cap",
+        ["capsuleers.simulationRadiusJumps"] = "AI 活动范围",
         ["capsuleers.prepareUnvisitedSystems"] = "Prepare bots in unvisited systems",
         ["capsuleers.runWithoutPlayers"] = "Run bots without players",
         ["capsuleers.tradeGoodsFreight"] = "Carry trade goods on civilian routes",
@@ -94,6 +95,17 @@ internal static class ConfigurationDisplay
         ["capsuleers.miners"] = "Simulated miners",
         ["capsuleers.trafficMultiplier"] = "Station traffic density",
         ["capsuleers.freight.variedHulls"] = "Use regional hauler hulls",
+        ["capsuleers.hypernet.enabled"] = "Simulated HyperNet offers and purchases",
+        ["capsuleers.hypernet.targetActiveOffers"] = "Target active AI HyperNet offers",
+        ["capsuleers.hypernet.listingIntervalSeconds"] = "AI HyperNet listing interval (seconds)",
+        ["capsuleers.hypernet.purchaseIntervalSeconds"] = "AI HyperNet purchase interval (seconds)",
+        ["capsuleers.hypernet.maximumTicketsPerPurchase"] = "Max HyperNodes per AI purchase",
+        ["capsuleers.hypernet.maximumAcceptedMarkupPercent"] = "Max accepted HyperNet markup (%)",
+        ["capsuleers.hypernet.includeRareShips"] = "List rare faction and storyline ships",
+        ["capsuleers.hypernet.includeCapitals"] = "List capitals, supercapitals and freighters",
+        ["capsuleers.hypernet.includeDeadspaceModules"] = "List deadspace modules",
+        ["capsuleers.hypernet.includeOfficerModules"] = "List officer modules",
+        ["capsuleers.hypernet.includeLowsecAndNullsecStations"] = "Allow lowsec and nullsec listing stations",
         ["capsuleers.freight.ordinaryMinimumIsk"] = "Ordinary freight minimum budget (ISK)",
         ["capsuleers.freight.ordinaryMaximumIsk"] = "Ordinary freight maximum budget (ISK)",
         ["capsuleers.freight.courierMinimumIsk"] = "Courier minimum budget (ISK)",
@@ -454,6 +466,8 @@ internal static class ConfigurationDisplay
             values["simulation.diskBackedWorld"] = "Use server default";
         }
         values["capsuleers.activePilotCap"] = settings.Capsuleers.ActivePilotCap == 0 ? "Unlimited" : values["capsuleers.activePilotCap"];
+        values["capsuleers.simulationRadiusJumps"] = settings.Capsuleers.SimulationRadiusJumps < 0
+            ? "全局模拟" : $"{settings.Capsuleers.SimulationRadiusJumps} 跳";
         values["capsuleers.defaultRegionAccess"] = CapsuleerPopulationRules.Describe(settings.Capsuleers.DefaultRegionAccess);
         values["capsuleers.regionAccess"] = DescribeAccess(settings.Capsuleers.RegionAccess);
         values["capsuleers.systemAccess"] = DescribeAccess(settings.Capsuleers.SystemAccess);

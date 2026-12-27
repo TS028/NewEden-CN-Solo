@@ -1,0 +1,178 @@
+@using Eden.Gameplay.Combat
+
+<section class="card" style="border:1px solid #44617c;margin-top:14px;">
+    <h3>动态增援 · 第 @Battle.MatchId 场</h3>
+    <p class="muted">支持开战前排程和交战中投放。增援不替换现役舰队，已出发的舰船无法撤回。暂停时倒计时冻结。</p>
+    <div class="toolbar" style="flex-wrap:wrap;gap:10px;">
+        <label>增援方
+            <select @bind="Side" @bind:after="ResetScout">
+                <option value="Red">红队</option>
+                <option value="Blue">蓝队</option>
+            </select>
+        </label>
+        <label>增援编队
+            <select @bind="Source">
+                @foreach (var squad in Options.Squads)
+                {
+                    <option value="@squad.Key">@squad.Label · @squad.Fleet.Sum(e => e.Count) 艘</option>
+                }
+                <option value="draft">该队当前编辑草稿（含混编）</option>
+                <option value="ship">单一船型</option>
+            </select>
+        </label>
+        @if (Source == "ship")
+        {
+            <label>AI 舰船或当前 NPC 搜索结果
+                <select @bind="Hull">
+                    @foreach (var item in Options.Hulls.Concat(Results))
+                    {
+                        <option value="@item.TypeId">@item.Name · @item.TypeId</option>
+                    }
+                </select>
+            </label>
+            <label>数量<input type="number" min="1" max="25" style="width:70px;" @bind="Quantity" /></label>
+        }
+        <label>进场方式
+            <select @bind="Entry">
+                @foreach (var method in Enum.GetValues<SandboxEntry>())
+                {
+                    <option value="@method">@MethodName(method)</option>
+                }
+            </select>
+        </label>
+        <label>落地阵型
+            <select @bind="Shape">
+                @foreach (var shape in Enum.GetValues<SandboxFormation>())
+                {
+                    <option value="@shape">@BattlefieldPage.ShapeName(shape)</option>
+                }
+            </select>
+        </label>
+    </div>
+    @if (UsesScout)
+    {
+        <div class="toolbar" style="margin-top:10px;">
+            <label>诱导舰
+                <select @bind="Scout">
+                    <option value="0">自动选择空闲长剑级</option>
+                    @foreach (var unit in Scouts)
+                    {
+                        <option value="@unit.Id">@unit.Name</option>
+                    }
+                </select>
+            </label>
+            <span class="muted">@(Scouts.Any() ? "停船 3 秒后点亮，触发后第 5 秒开始跳入。侦察舰被击毁会中断后续增援。" : "需要未被占用的长剑级。可先用反收割队部署，或直接增援一艘侦察舰。")</span>
+        </div>
+        @if (Entry != SandboxEntry.Cyno)
+        {
+            <p class="muted">跳桥仅模拟接收端信标和跳入效果，不生成真实桥接通道或远端泰坦。</p>
+        }
+    }
+    else
+    {
+        <div class="toolbar" style="margin-top:10px;">
+            <label>落点方位（相对初始战场轴）
+                <select @bind="Bearing">
+                    <option value="Rear">己方后方</option>
+                    <option value="EnemyRear">敌方后方</option>
+                    <option value="Left">左翼</option>
+                    <option value="Right">右翼</option>
+                    <option value="Center">战场中心</option>
+                    <option value="Random">随机方向</option>
+                </select>
+            </label>
+            <label>距中心 km<input type="number" min="0" max="150" disabled="@(Bearing == SandboxBearing.Center)" @bind="Distance" /></label>
+        </div>
+    }
+    <div class="toolbar" style="margin-top:10px;flex-wrap:wrap;gap:10px;">
+        <label>触发条件
+            <select @bind="Trigger" @bind:after="ResetThreshold">
+                <option value="Timer">定时出发</option>
+                <option value="LossPercent">己方损失比例达到</option>
+                <option value="Survivors">己方剩余不超过</option>
+                <option value="EnemyCapital">敌方旗舰在场</option>
+            </select>
+        </label>
+        @if (Trigger is SandboxTrigger.LossPercent or SandboxTrigger.Survivors)
+        {
+            <label>@(Trigger == SandboxTrigger.LossPercent ? "损失 %" : "剩余艘数")
+                <input type="number" min="1" max="@(Trigger == SandboxTrigger.LossPercent ? 100 : 25)" style="width:85px;" @bind="Threshold" />
+            </label>
+        }
+        <label>最早出发 / 秒后<input type="number" min="0" max="3600" style="width:90px;" @bind="Delay" /></label>
+        <label><input type="checkbox" style="width:auto;" @bind="Stagger" /> 每秒一艘</label>
+        <button type="button" @onclick="Submit" disabled="@(Busy || UsesScout && !Scouts.Any() || Fleet.Count == 0)">
+            @(Trigger == SandboxTrigger.Timer && Delay == 0 && Battle.Phase == SandboxMatchPhase.Running ? "立即增援" : "加入队列")
+        </button>
+    </div>
+    <p class="muted">@SideName(Side) · 本波 @Fleet.Sum(e => (long)e.Count) 艘 · 在场与已预留 @Reserved / 25 艘。增援沿用该方草稿的间距和朝向。</p>
+    @foreach (var wave in Battle.Waves)
+    {
+        <div class="toolbar" style="margin-bottom:6px;flex-wrap:wrap;">
+            <strong>#@wave.Id · @SideName(wave.Team) · @MethodName(wave.Entry)</strong>
+            <span>@wave.Status · 未出发 @wave.Pending 艘</span>
+            <button type="button" class="secondary" disabled="@Busy" @onclick="() => Cancel.InvokeAsync((Battle.MatchId, wave.Id))">取消波次</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SandboxBattlefieldSnapshot Battle { get; set; } = null!;
+    [Parameter, EditorRequired] public SandboxSquadOptions Options { get; set; } = null!;
+    [Parameter] public IReadOnlyList<SandboxFleetEntry> Red { get; set; } = [];
+    [Parameter] public IReadOnlyList<SandboxFleetEntry> Blue { get; set; } = [];
+    [Parameter] public SandboxLayout RedLayout { get; set; } = new();
+    [Parameter] public SandboxLayout BlueLayout { get; set; } = new();
+    [Parameter] public IReadOnlyList<SandboxNpcCatalogEntry> Results { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<SandboxWaveRequest> Queue { get; set; }
+    [Parameter] public EventCallback<(long Match, long Id)> Cancel { get; set; }
+
+    private SandboxTeam Side = SandboxTeam.Red;
+    private SandboxEntry Entry = SandboxEntry.Warp;
+    private SandboxBearing Bearing = SandboxBearing.Rear;
+    private SandboxTrigger Trigger;
+    private SandboxFormation Shape = SandboxFormation.Tactical;
+    private int Delay;
+    private int Distance = 40;
+    private int Threshold = 50;
+    private bool Stagger = true;
+    private string Source = "capital";
+    private long Scout;
+    private int Hull = SandboxBattlefieldRules.ReconTypeId;
+    private int Quantity = 1;
+    private bool UsesScout => Entry is SandboxEntry.Cyno or SandboxEntry.Bridge or SandboxEntry.CovertBridge;
+    private int Reserved => Battle.Units.Count(u => u.Alive && u.Team == Side) + Battle.Waves.Where(w => w.Team == Side).Sum(w => w.Pending);
+    private IEnumerable<SandboxUnitSnapshot> Scouts => Battle.Units.Where(u => u.Team == Side && u.Alive && !u.InWarp
+        && u.Role == SandboxRole.Recon && !Battle.Waves.Any(w => w.ScoutId == u.Id));
+
+    private IReadOnlyList<SandboxFleetEntry> Fleet => Source switch
+    {
+        "draft" => Side == SandboxTeam.Red ? Red : Blue,
+        "ship" when Options.Hulls.Concat(Results).Any(h => h.TypeId == Hull) => [new(Hull, Quantity)],
+        _ => Options.Squads.FirstOrDefault(s => s.Key == Source)?.Fleet ?? [],
+    };
+
+    private static string SideName(SandboxTeam team) => team == SandboxTeam.Red ? "红队" : "蓝队";
+
+    private static string MethodName(SandboxEntry method) => method switch
+    {
+        SandboxEntry.Direct => "直接部署",
+        SandboxEntry.Warp => "普通跃迁",
+        SandboxEntry.Cyno => "诱导跳入",
+        SandboxEntry.Bridge => "泰坦跳桥 · 接收端模拟",
+        _ => "隐秘跳桥 · 接收端模拟",
+    };
+
+    private void ResetThreshold() => Threshold = Trigger == SandboxTrigger.Survivors ? 3 : 50;
+    private void ResetScout() => Scout = 0;
+
+    private Task Submit()
+    {
+        var layout = (Side == SandboxTeam.Red ? RedLayout : BlueLayout) with { Shape = Shape };
+        long? scout = UsesScout && Scouts.Any(u => u.Id == Scout) ? Scout : null;
+        return Queue.InvokeAsync(new SandboxWaveRequest(
+            Battle.MatchId, Side, Fleet, Entry, Bearing, Distance * 1000d, layout, Delay, Trigger, Threshold, scout, Stagger
+        ));
+    }
+}

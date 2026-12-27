@@ -79,10 +79,14 @@ internal sealed class HypernetChangeSignal
 }
 
 [Injectable]
-internal sealed partial class HypernetStore(WorldDatabase database, HypernetChangeSignal signal, TimeProvider clock)
-    : IHypernet,
-        IHypernetMaintenance
+internal sealed partial class HypernetStore(
+    WorldDatabase database,
+    HypernetChangeSignal signal,
+    TimeProvider clock,
+    HypernetSimulationState? simulation = null
+) : IHypernet, IHypernetMaintenance
 {
+    private readonly HypernetSimulationState _simulation = simulation ?? new();
     private const int PlexTypeId = 44992;
     private const int ExpiryBatchSize = 32;
     private static readonly CatalogDefinition<InventoryTypeList> s_typeList = new(
@@ -185,6 +189,15 @@ internal sealed partial class HypernetStore(WorldDatabase database, HypernetChan
             }
         }
         var returned = Release(world, catalog, offer, offer.Draft.OwnerId);
+        if (
+            returned is not null
+            && world.Set<Eden.Data.World.Capsuleers.SavedCapsuleerAgent>().Find(offer.Draft.OwnerId) is not null
+            && world.Set<OwnedItem>().Find(returned.Id) is { } botOwned
+        )
+        {
+            world.Remove(botOwned);
+            returned = null;
+        }
         offer = offer with { Status = HypernetStatus.Expired, EndedAt = endedAt };
         Save(row, offer);
         return new(offer, returned is null ? [] : [new(returned, null)]);
@@ -395,6 +408,21 @@ internal sealed partial class HypernetStore(WorldDatabase database, HypernetChan
         long now = Now;
         var row = Find(world, offerId) ?? throw new HypernetRejected("RaffleNotFoundError");
         var offer = Snapshot(row);
+        var action = BuyTickets(world, pilotId, row, offer, count, ticketNumber, now);
+        transaction.Commit();
+        return action;
+    }
+
+    private HypernetAction BuyTickets(
+        WorldAction world,
+        long pilotId,
+        SavedHypernetOffer row,
+        HypernetOffer offer,
+        int count,
+        int? ticketNumber,
+        long now
+    )
+    {
         if (!world.PilotExists(pilotId) || offer.Status != HypernetStatus.Running || offer.ExpiresAt <= now)
         {
             throw new HypernetRejected("TicketUnavailableError");
@@ -462,7 +490,6 @@ internal sealed partial class HypernetStore(WorldDatabase database, HypernetChan
         Save(row, offer);
         HypernetAction action = new(offer, [], balance);
         Publish(world, complete ? HypernetUpdateKind.Completed : HypernetUpdateKind.Purchased, action);
-        transaction.Commit();
         return action;
     }
 

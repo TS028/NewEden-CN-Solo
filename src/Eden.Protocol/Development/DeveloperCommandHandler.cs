@@ -20,6 +20,7 @@ internal sealed class DeveloperCommandHandler(
     DeveloperExtractionCommands extractions,
     DeveloperFittingCommands fittings,
     DeveloperRepairCommands repairs,
+    TimeProvider clock,
     Eden.Protocol.Exploration.AbyssalPlaytestHandler? abyssalPlaytest = null
 ) : ISelectedPilotCallHandler
 {
@@ -72,6 +73,17 @@ internal sealed class DeveloperCommandHandler(
             command[0] = command[0].ToLowerInvariant();
             switch (command[0])
             {
+                case "/gm":
+                    if (command is [_, var subcommand] && subcommand.Equals("menu", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return DeveloperRepairMenu.Open(context, clock, this);
+                    }
+                    if (command.Length != 1)
+                    {
+                        throw new InvalidDataException("请单独输入 /gm 查看当前可用指令。");
+                    }
+                    context.Notifications.Add(DeveloperQuickGuide.For(context));
+                    return PilotCallResult.None;
                 case "/getpos":
                 case "/reportdesync":
                 case "/stop":

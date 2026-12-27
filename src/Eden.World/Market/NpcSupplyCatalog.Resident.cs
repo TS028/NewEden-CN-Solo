@@ -8,9 +8,9 @@ namespace Eden.World.Market;
 
 internal sealed partial class PilotMarketStore
 {
-    private readonly record struct InstitutionalListing(long Id, int TypeId, bool Bid, long PriceCents, int Remaining, long Issued);
+    private readonly record struct InstitutionalListing(long Id, int TypeId, bool Bid, long PriceCents, int Remaining, long Issued, long SourceOrderId);
 
-    private void SeedInstitutional(WorldAction world, CatalogDbContext catalog, CatalogStationDefinition station)
+    private void SeedInstitutional(WorldAction world, CatalogDbContext catalog, CatalogStationDefinition station, int? typeId = null)
     {
         using var phase = Eden.Infrastructure.Diagnostics.SessionPerformance.Phase("market.institutional");
         int stock = world.Set<SavedWorldEconomy>().Find(WorldEconomySettings.SingletonId)!.InstitutionalStock;
@@ -25,13 +25,19 @@ internal sealed partial class PilotMarketStore
         var orders = market.Where(o => o.StationId == station.Id);
         if (world.Prepared(preparation))
         {
-            Refresh(world, orders, institutionalStation: station.Id);
+            // A single trade must not inspect every unrelated listing at a busy hub.
+            Refresh(world, orders, (world as EconomyTransaction)?.StationMarketOrders(station.Id, typeId));
             return;
         }
-        var existing = orders
-            .Where(o => o.Kind == NpcMarketKind.Institutional)
-            .Select(o => new InstitutionalListing(o.Id, o.TypeId, o.Bid, o.PriceCents, o.Remaining, o.Issued))
-            .ToDictionary(o => (o.TypeId, o.Bid));
+        // Use station snapshots so unchanged listings never enter the resident write set.
+        IEnumerable<InstitutionalListing> listings = world is EconomyTransaction resident
+            ? resident.StationMarketOrders(station.Id)
+                .Where(o => o.Kind == NpcMarketKind.Institutional)
+                .Select(o => new InstitutionalListing(o.Id, o.TypeId, o.Bid, o.PriceCents, o.Remaining, o.Issued, o.SourceOrderId))
+            : orders
+                .Where(o => o.Kind == NpcMarketKind.Institutional)
+                .Select(o => new InstitutionalListing(o.Id, o.TypeId, o.Bid, o.PriceCents, o.Remaining, o.Issued, o.SourceOrderId));
+        var existing = listings.ToDictionary(o => (o.TypeId, o.Bid));
         foreach (var offer in InstitutionalOffers(catalog, station))
         {
             if (existing.Remove((offer.TypeId, offer.Bid), out var listing))
@@ -69,13 +75,18 @@ internal sealed partial class PilotMarketStore
                 );
             }
         }
+        var gmStock = station.Id == JitaMarketStock.StationId ? JitaMarketStock.Read(world) : null;
         foreach (var listing in existing.Values.Where(o => o.Remaining != 0 || o.Issued != 0))
         {
+            if (!listing.Bid && listing.SourceOrderId == 0 && gmStock?.ContainsKey(listing.TypeId) == true)
+            {
+                continue;
+            }
             var retired = market.Find(listing.Id)!;
             retired.Remaining = 0;
             retired.Issued = 0;
         }
         world.Remember(preparation);
-        Refresh(world, orders, institutionalStation: station.Id);
+        Refresh(world, orders, (world as EconomyTransaction)?.StationMarketOrders(station.Id));
     }
 }

@@ -259,6 +259,47 @@ public sealed class CatalogProviderTests
     }
 
     [Fact]
+    public void PreparedOreIndexDeduplicatesSystemsAndLeavesIndividualDepositsUnpinned()
+    {
+        using TestWorld world = new();
+        string path = new WorldDatabase(world.Path).CatalogPath;
+        using (CatalogDbContext edit = new(path, writable: true))
+        {
+            edit.Database.ExecuteSqlRaw(
+                """
+                INSERT OR IGNORE INTO ItemGroup(Id,Name,CategoryId) VALUES (9,'Belt',2);
+                INSERT INTO ItemType(Id,Name,GroupId) VALUES (990030,'Test belt',9);
+                INSERT INTO Celestial(Id,SolarSystemId,TypeId,GroupId,X,Y,Z) VALUES
+                    (41000001,30000142,990030,9,1,2,3),(41000002,30000142,990030,9,4,5,6),
+                    (41000003,30000144,990030,9,7,8,9);
+                INSERT INTO SourceRecord(Dataset,Key,Data) VALUES
+                    ('client/asteroidcountbytypeidbeltid','41000001','{{"3651":2,"601":0}}'),
+                    ('client/asteroidcountbytypeidbeltid','41000002','{{"3651":5}}'),
+                    ('client/asteroidcountbytypeidbeltid','41000003','{{"3651":0,"601":1}}'),
+                    ('client/asteroidcountbytypeidbeltid','40009087','{{"3651":1,"3638":1}}');
+                """
+            );
+        }
+        using CatalogDbContext catalog = new(path);
+        var provider = catalog.Definitions;
+        var expected = catalog.PopulatedBeltOreTypes().Order().ToArray();
+        int group = catalog.RequireItem(3651).GroupId;
+        provider.PrepareRuntime();
+        long pinned = provider.Statistics.PinnedRecords;
+        using var guard = GameplaySqlGuard.Begin();
+        using var metrics = SessionPerformance.Capture("prepared belt index", _ => { });
+        Assert.Equal(expected, catalog.PopulatedBeltOreTypes().Order());
+        var systems = catalog.BeltSystemsWithOreGroup(group);
+        Assert.Equal(30000142, Assert.Single(systems));
+        systems[0] = 0;
+        Assert.Equal(30000142, Assert.Single(catalog.BeltSystemsWithOreGroup(group)));
+        Assert.Empty(catalog.BeltSystemsWithOreGroup(int.MaxValue));
+        Assert.InRange(provider.Statistics.PinnedRecords - pinned, 0, 1);
+        Assert.Equal(0, metrics.Commands);
+        Assert.Equal(0, metrics.Connections);
+    }
+
+    [Fact]
     public void PreparedCatalogServesColdProjectedAndSourceLookupsWithGameplaySqlGuarded()
     {
         using TestWorld world = new();

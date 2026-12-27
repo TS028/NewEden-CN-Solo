@@ -156,21 +156,21 @@ internal sealed partial class CapsuleerHauler
             };
             return true;
         }
-        bool remoteScreen =
-            gang.Regional is { Objective: RegionalObjective.Screen }
+        bool remoteRoundTrip =
+            (gang.Regional is { Objective: RegionalObjective.Screen } or { Objective: RegionalObjective.Defend, Distress: not null })
             && gang.Systems.Length > 1
             && gang.HomeStationId == gang.DestinationStationId;
         if (
             gang.Regional is not null
             && gang.HomeStationId == gang.DestinationStationId
-            && !remoteScreen
+            && !remoteRoundTrip
             && !Work.RegionalObjectiveVisited
             && gang.Phase != RoamingGangPhase.Returning
         )
         {
             return LaunchLocalRegional(gang);
         }
-        if (Pilot.StationId == gang.DestinationStationId && (!remoteScreen || Work.RegionalObjectiveVisited))
+        if (Pilot.StationId == gang.DestinationStationId && (!remoteRoundTrip || Work.RegionalObjectiveVisited))
         {
             if (WaitForRegionalShipment())
             {
@@ -238,19 +238,23 @@ internal sealed partial class CapsuleerHauler
         {
             return false;
         }
-        bool roamingWindow =
-            CanStartLocalPvp
-            && CapsuleerTrafficRoutes.IsRoamingSpace(database.Catalog, Pilot.SystemId)
-            && PatrolRules.Choose(pilotId, Work.ActivitySequence + 1, combat.FormationChance(policy.RoamPercent));
+        bool local = CanStartLocalPvp && CapsuleerTrafficRoutes.IsRoamingSpace(database.Catalog, Pilot.SystemId);
+        bool roamingWindow = local && PatrolRules.Choose(pilotId, Work.ActivitySequence + 1, combat.FormationChance(policy.RoamPercent));
+        // An otherwise idle defender may answer a live call even when the random offensive patrol window is closed.
+        bool demand = !roamingWindow && local && policy.RegionalConflicts && policy.RegionalRoutine.Defense
+            && Live is { } live && RegionalConflictStore.HasDistress(live, database.Catalog, Pilot.SystemId, Work.ActiveTicks);
         bool canScreen = policy.RegionalConflicts && Pilot.Identity.AllianceId.HasValue;
-        if ((!roamingWindow && !canScreen) || !HasPvpShip)
+        if ((!roamingWindow && !canScreen && !demand) || !HasPvpShip)
         {
             return false;
         }
         var world = _operation.World;
-        bool routine = roamingWindow && (authorizedHunt || world is not EconomyTransaction resident || !DynamicWorkPilot(resident));
+        bool available = authorizedHunt || world is not EconomyTransaction resident || !DynamicWorkPilot(resident);
+        bool routine = roamingWindow && available;
+        bool emergency = demand && available;
         if (
             !routine
+            && !emergency
             && (!canScreen || !RegionalConflictStore.HasScreenDemand(world, _operation.Catalog, entosis, Pilot.Identity.AllianceId, Now))
         )
         {
@@ -347,9 +351,10 @@ internal sealed partial class CapsuleerHauler
         {
             return false;
         }
-        var regional = PlanRegional(ref route, members, screensOnly: !routine);
+        var regional = PlanRegional(ref route, members, screensOnly: !routine && !emergency, distressOnly: emergency);
         if (
-            regional is null && (!routine || route.Systems.Length == 1 || RegionalLaunchBlocked())
+            !route.Systems.All(Live!.CapsuleerWithinRange)
+            || regional is null && (!routine || route.Systems.Length == 1 || RegionalLaunchBlocked())
             || regional?.Objective is not (RegionalObjective.Defend or RegionalObjective.Escort or RegionalObjective.Screen)
                 && !CanLaunchOffensiveFleet
         )

@@ -40,7 +40,12 @@ internal sealed partial class CapsuleerScheduler
             {
                 Register(world, [agent]);
             }
-            else if (_backgroundPilotsLoaded && SupportsBackground(agent.Career) && world.Set<SavedCapsuleerJob>().Find(pilot) is { } job)
+            else if (
+                _backgroundPilotsLoaded
+                && SupportsBackground(agent.Career)
+                && (_range.Global || _range.Contains(PilotSystem(world, world.Pilots.Find(pilot)!.ActiveShipId)))
+                && world.Set<SavedCapsuleerJob>().Find(pilot) is { } job
+            )
             {
                 QueueBackgroundStart(pilot, Current.GetValueOrDefault(pilot)?.DueTicks ?? job.DueTicks);
             }

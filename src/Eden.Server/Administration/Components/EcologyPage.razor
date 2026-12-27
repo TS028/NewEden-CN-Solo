@@ -1,0 +1,98 @@
+@page "/ecology"
+@attribute [Authorize(Policy = AdministratorAccounts.Policy)]
+@using Eden.Gameplay.Capsuleers
+@inject AdministrationOperations Operations
+@inject AuthenticationStateProvider Authentication
+@implements IDisposable
+
+<PageTitle>AI 生态 · Eden</PageTitle>
+<div data-no-zh>
+    <div class="settings-hero">
+        <div>
+            <h1>AI 生态</h1>
+            <p class="muted">只读查看常驻 AI 的任务、航线与调度情况。竞技场单位不参与统计。</p>
+        </div>
+        <div class="toolbar" style="flex-wrap:wrap;">
+            <label><input type="checkbox" @bind="Auto" /> 每 5 秒刷新</label>
+            <button type="button" class="secondary" @onclick="Refresh" disabled="@Busy">立即刷新</button>
+            <a href="/population">人口详情</a>
+            <a href="/performance">服务器性能</a>
+        </div>
+    </div>
+    @if (Unavailable)
+    {
+        <p class="error" role="alert">无法读取生态监控，请检查管理员登录状态与服务状态。</p>
+    }
+    @if (Performance is not null)
+    {
+        <EcologyMonitor Snapshot="Ecology" Performance="Performance" SystemName="Name" />
+    }
+</div>
+
+@code {
+    private readonly PeriodicTimer _timer = new(TimeSpan.FromSeconds(5));
+    private CapsuleerEcology Ecology = CapsuleerEcology.Empty;
+    private ServerPerformanceSnapshot? Performance;
+    private bool Busy;
+    private bool Unavailable;
+    private bool Auto = true;
+    private bool _disposed;
+
+    private string Name(int id) => Operations.SolarSystems.GetValueOrDefault(id)?.Name ?? $"星系 {id}";
+    protected override Task OnInitializedAsync() => Refresh();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ = Poll();
+        }
+    }
+
+    private async Task Poll()
+    {
+        while (await _timer.WaitForNextTickAsync())
+        {
+            if (Auto && !_disposed)
+            {
+                await Refresh();
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            }
+        }
+    }
+
+    private async Task Refresh()
+    {
+        if (Busy || _disposed)
+        {
+            return;
+        }
+        Busy = true;
+        try
+        {
+            var user = (await Authentication.GetAuthenticationStateAsync()).User;
+            (Ecology, Performance) = await Operations.ReadEcology(user);
+            Unavailable = false;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+        {
+            Unavailable = true;
+            Auto = false;
+            Performance = null;
+            Ecology = CapsuleerEcology.Empty;
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer.Dispose();
+    }
+}

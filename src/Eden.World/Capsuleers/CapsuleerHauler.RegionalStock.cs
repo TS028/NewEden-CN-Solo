@@ -74,7 +74,7 @@ internal sealed partial class CapsuleerHauler
         var employer = CapsuleerIndustry.Employer(world, pilotId, run.CorporationId);
         if (trip.OrderIds is null)
         {
-            var orders = employer is null ? [] : ammunitionSupply.PlaceRegionalStockBids(world, catalog, Pilot, employer, trip);
+            var orders = employer is null ? [] : ammunitionSupply.PlaceRegionalStockBids(world, catalog, Pilot, employer, trip, Now);
             long bidTicks = trip.PlannedBidSeconds * TimeSpan.TicksPerSecond ?? Rules.BidWindow.Ticks;
             trip = trip with { OrderIds = orders, BidDeadline = checked(Now + bidTicks) };
             run = run with { RegionalStock = trip };

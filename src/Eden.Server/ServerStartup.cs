@@ -43,6 +43,7 @@ internal static class ServerStartup
         Measure("market catalog", () => services.GetRequiredService<PilotMarketStore>().WarmMarketCatalog());
         Measure("price catalog", () => services.GetRequiredService<Eden.Protocol.Industry.EconomicPriceCache>().Warm());
         Measure("NPC catalog", () => services.GetRequiredService<NpcPopulationSeeder>().WarmCatalog(database));
+        Measure("sandbox battlefield catalog", () => _ = services.GetRequiredService<Eden.Gameplay.Combat.ISandboxBattlefield>().CatalogEntries());
         Measure("capsuleer snapshot fits", () => CapsuleerIndustry.WarmSnapshotPvpFits(database, catalog));
         Measure(
             "industry facility cache",

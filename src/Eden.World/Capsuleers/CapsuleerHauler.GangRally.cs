@@ -36,7 +36,11 @@ internal sealed partial class CapsuleerHauler
             );
             foreach (var (system, _) in nearby.Systems.OrderBy(stop => stop.Jumps).ThenBy(stop => stop.SystemId))
             {
-                if (!policy.CanWork(catalog.Definitions, system) || nearby.PathTo(system, (ulong)pilotId) is not { } path)
+                if (
+                    !policy.CanWork(catalog.Definitions, system)
+                    || nearby.PathTo(system, (ulong)pilotId) is not { } path
+                    || !path.All(Live!.CapsuleerWithinRange)
+                )
                 {
                     continue;
                 }

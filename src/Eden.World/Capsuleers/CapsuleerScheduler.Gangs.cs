@@ -18,7 +18,7 @@ internal sealed partial class CapsuleerScheduler
             || work?.RegionalEscort is { } escort && work.ShipId == escort.ShipId && work.ActiveTicks < escort.Operation.ExpiresAt;
     }
 
-    private void RestoreRoamingGangs(WorldAction world)
+    private void RestoreRoamingGangs(WorldAction world, IReadOnlyList<SavedCapsuleerAgent>? admitted = null)
     {
         if (Live is not { } live)
         {
@@ -26,10 +26,35 @@ internal sealed partial class CapsuleerScheduler
         }
         // This is a cold admission pass over saved metadata. Ordinary turns use bounded member lookups.
         string expedition = $"\"NullsecWork\":{(int)NullsecExpeditionWork.Roaming}";
+        IEnumerable<(long PilotId, string? Progress)> ReadCandidates()
+        {
+            var haulersInWorld = world.Set<SavedCapsuleerHauler>();
+            if (admitted is not null && haulersInWorld is EconomySet<SavedCapsuleerHauler, EconomySavedCapsuleerHauler> resident)
+            {
+                foreach (var agent in admitted)
+                {
+                    if (live.HaulerCheckpoints.ContainsKey(agent.PilotId))
+                    {
+                        continue;
+                    }
+                    foreach (var saved in resident.IndexedSnapshots(nameof(SavedCapsuleerHauler.PilotId), agent.PilotId))
+                    {
+                        yield return (saved.PilotId, saved.Progress);
+                    }
+                }
+                yield break;
+            }
+            var ids = admitted?.Select(agent => agent.PilotId).ToHashSet();
+            foreach (var saved in haulersInWorld)
+            {
+                if (ids is null || ids.Contains(saved.PilotId))
+                {
+                    yield return (saved.PilotId, saved.Progress);
+                }
+            }
+        }
         foreach (
-            var row in world
-                .Set<SavedCapsuleerHauler>()
-                .Where(row =>
+            var row in ReadCandidates().Where(row =>
                     row.Progress != null
                     && (
                         row.Progress.Contains("\"Gang\":{")

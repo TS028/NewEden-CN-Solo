@@ -291,6 +291,8 @@ internal sealed partial class CapsuleerMiner(
             }
             _hullRevision = hull;
         }
+        StartedDocked = Pilot.Position is null;
+        LastHarvest = default;
         bool canWork = CanWorkHere;
         if (!canWork && !(_target?.DestinationGateId is not null && Work.Activity is MinerActivity.FlyingToGate or MinerActivity.Jumping))
         {
@@ -367,7 +369,7 @@ internal sealed partial class CapsuleerMiner(
         {
             if (canWork && defended.NewThreat)
             {
-                RegionalConflictStore.Attack(_operation, database, Pilot, Work.Defense, Work.WorkingBelt, Work.ActiveTicks);
+                RegionalConflictStore.Attack(_operation, database, Pilot, defended.AttackerShipId, Work.WorkingBelt, Work.ActiveTicks);
             }
             if (_resumeCount != resumes && Work.Activity == MinerActivity.Mining && Work.PaidUntil != 0 && Work.DueTicks > activeNow)
             {
@@ -497,6 +499,8 @@ internal sealed partial class CapsuleerMiner(
         return schedule with { DueTicks = CapsuleerDefenseRules.NextDeadline(Work.Defense, Now, Work.ActiveTicks, schedule.DueTicks) };
     }
 
+    internal bool StartedDocked { get; private set; }
+    internal (int TypeId, long Quantity) LastHarvest { get; private set; }
     internal int CompletedCycles => _work?.Cycles ?? 0;
 
     private bool WatchableCycle() =>
@@ -1398,6 +1402,7 @@ internal sealed partial class CapsuleerMiner(
         {
             return;
         }
+        LastHarvest = (result.TypeId, (long)result.Extracted + result.CriticalBonus);
         _work = Work with { Activity = MinerActivity.Locking, Cycles = checked(Work.Cycles + 1), PaidUntil = 0 };
         if (Work.LeaveAfterCycle && database.Settings.Capsuleers.SituationalAwareness)
         {

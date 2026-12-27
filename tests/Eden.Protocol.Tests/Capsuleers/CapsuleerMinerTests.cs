@@ -27,6 +27,7 @@ using Eden.World.Capsuleers;
 using Eden.World.Catalog;
 using Eden.World.Characters;
 using Eden.World.Combat;
+using Eden.World.Configuration;
 using Eden.World.Docking;
 using Eden.World.Fittings;
 using Eden.World.Inventory;
@@ -56,6 +57,13 @@ public sealed class CapsuleerMinerTests(ITestOutputHelper output)
         try
         {
             CreateWorld(database, clock);
+            // This test exercises ongoing background mining with the observer in a disconnected system.
+            WorldConfigurationStore configuration = new(database, clock);
+            var state = configuration.Read();
+            var draft = state.Active.Draft;
+            var bots = draft.Settings.Capsuleers with { SimulationRadiusJumps = CapsuleerPopulationRules.GlobalSimulation };
+            configuration.Save(state.Generation, draft with { Settings = draft.Settings with { Capsuleers = bots } }, "test");
+            WorldConfigurationStore.Activate(database);
             const int emptySystem = 31000001;
             using (CatalogDbContext catalog = new(database.CatalogPath, writable: true))
             {
@@ -523,16 +531,7 @@ public sealed class CapsuleerMinerTests(ITestOutputHelper output)
         TestClock clock = new();
         try
         {
-            CreateWorld(database, clock);
-            using (CatalogDbContext catalog = new(database.CatalogPath, writable: true))
-            {
-                catalog.Database.ExecuteSqlRaw(
-                    """
-                    INSERT INTO SolarSystem(Id,ConstellationId,Name) VALUES (31000001,20000020,'Observer');
-                    INSERT OR REPLACE INTO SourceRecord VALUES ('client/systems','30000141','{{"securityStatus":1.0}}');
-                    """
-                );
-            }
+            CreateWorld(database, clock, additionalCatalogData: AddNeighborObserver);
             using var host = ServerServices.Build(database, clock, liveWorld: true);
             var live = host.GetRequiredService<LiveWorld>();
             long pilot;
@@ -585,20 +584,7 @@ public sealed class CapsuleerMinerTests(ITestOutputHelper output)
         TestClock clock = new();
         try
         {
-            CreateWorld(
-                database,
-                clock,
-                additionalCatalogData: path =>
-                {
-                    using CatalogDbContext catalog = new(path, writable: true);
-                    catalog.Database.ExecuteSqlRaw(
-                        """
-                        INSERT INTO SolarSystem(Id,ConstellationId,Name) VALUES (31000001,20000020,'Observer');
-                        INSERT OR REPLACE INTO SourceRecord VALUES ('client/systems','30000141','{{"securityStatus":1.0}}');
-                        """
-                    );
-                }
-            );
+            CreateWorld(database, clock, additionalCatalogData: AddNeighborObserver);
             using var host = ServerServices.Build(database, clock, liveWorld: true);
             var live = host.GetRequiredService<LiveWorld>();
             long pilotId;
@@ -957,6 +943,23 @@ public sealed class CapsuleerMinerTests(ITestOutputHelper output)
         }
         throw new InvalidOperationException(
             $"Miner never reached {activity}, last work {last?.Work.Activity} at {last?.Pilot.Position?.X}."
+        );
+    }
+
+    // Offscreen movement and threat checks still run one jump away in radius mode.
+    private static void AddNeighborObserver(string path)
+    {
+        using CatalogDbContext catalog = new(path, writable: true);
+        catalog.Database.ExecuteSqlRaw(
+            """
+            INSERT INTO SolarSystem(Id,ConstellationId,Name) VALUES (31000001,20000020,'Observer');
+            INSERT OR REPLACE INTO SourceRecord VALUES ('client/systems','30000141','{{"securityStatus":1.0}}');
+            INSERT INTO Celestial(Id,SolarSystemId,TypeId,GroupId,Radius,X,Y,Z) VALUES
+                (50009991,30000141,16,10,3532,900000000000,-100000000000,-1100000000000),
+                (50009992,31000001,16,10,3532,900000000000,-100000000000,-1100000000000);
+            INSERT INTO Stargate(Id,SolarSystemId,DestinationId) VALUES
+                (50009991,30000141,50009992),(50009992,31000001,50009991);
+            """
         );
     }
 

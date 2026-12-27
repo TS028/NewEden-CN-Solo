@@ -68,6 +68,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### Abyssal Deadspace
 
+- [Filament entry, cache access and conduits](protocol/abyssal.md#filament-entry-cache-access-and-conduits)
 - [Hosted QA Void Space](protocol/abyssal.md#hosted-qa-void-space)
 
 - [Seeded rooms, acquisition and Proving Grounds](protocol/abyssal.md#seeded-rooms-acquisition-and-proving-grounds)
@@ -1188,6 +1189,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 - [GM fit menu single execution](protocol/navigation.md#gm-fit-menu-single-execution)
 - [Native GM skill and desync commands](protocol/navigation.md#native-gm-skill-and-desync-commands)
 - [Native GM repair commands](protocol/navigation.md#native-gm-repair-commands)
+- [Eden GM guide and repair menu](protocol/navigation.md#eden-gm-guide-and-repair-menu)
 - [Native GM Copycat ship cloning](protocol/navigation.md#native-gm-copycat-ship-cloning)
 - [Sovereignty information tab, November 8, 2026](protocol/navigation.md#sovereignty-information-tab-november-8-2026)
 - [Null-security system information, November 8, 2026](protocol/navigation.md#null-security-system-information-november-8-2026)

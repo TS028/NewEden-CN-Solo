@@ -142,6 +142,8 @@ internal static class AdministrationHost
             builder.Services.AddSingleton(worldServices.GetRequiredService<ICapsuleerInspection>());
             builder.Services.AddSingleton(worldServices.GetRequiredService<ICapsuleerScene>());
             builder.Services.AddSingleton(worldServices.GetRequiredService<Eden.World.Capsuleers.CapsuleerCorporationIdentityStore>());
+            builder.Services.AddSingleton(worldServices.GetRequiredService<Eden.Gameplay.Combat.ISandboxBattlefield>());
+            builder.Services.AddSingleton(worldServices.GetRequiredService<Eden.Gameplay.Combat.IPilotCombatPresence>());
             builder.Services.AddSingleton(
                 new ServerPerformanceMonitor(
                     TimeProvider.System,
@@ -365,11 +367,12 @@ internal static class AdministrationHost
                 {
                     var form = await context.Request.ReadFormAsync();
                     WorldSetupRequest.RequireEstablished(form["profile"].ToString());
-                    worldSetup.Prepare(form["document"].ToString(), context.User.Identity!.Name!);
+                    worldSetup.Prepare(form["document"].ToString(), context.User.Identity!.Name!, form["market"].ToString());
                     context.Response.OnCompleted(worldSetup.BeginStartup);
                     return Results.Content(
                         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Starting world</title>"
                             + "<h1>Starting world</h1><p>Eden saved your settings and is preparing the world.</p>"
+                            + "<p>世界正在初始化。请稍候，在单机启动器点击「刷新后台」。看到世界设置后再启动游戏。</p>"
                             + "<p>In the launcher, choose Check again to see when accounts are open.</p></html>",
                         "text/html"
                     );

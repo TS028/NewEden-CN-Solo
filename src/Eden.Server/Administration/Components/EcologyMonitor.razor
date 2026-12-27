@@ -1,0 +1,206 @@
+@using Eden.Gameplay.Capsuleers
+
+@{
+    var all = Snapshot.Pilots;
+    var pilots = Filtered();
+    int lastPage = Math.Max(0, (pilots.Length - 1) / PageSize);
+    int current = Math.Min(Page, lastPage);
+    var events = Snapshot.Events.Where(e => Matches(e.SystemId, e.PilotId) || Matches(e.FromSystem, e.PilotId)).ToArray();
+    var runtime = Performance.Capsuleers;
+}
+<section class="card">
+    <div class="toolbar" style="flex-wrap:wrap;justify-content:space-between;">
+        <h2>常驻飞行员</h2>
+        <span class="badge">@(Snapshot.Active ? "调度中" : "未活动")</span>
+        <span class="muted">@(Snapshot.SampledAt == default ? "等待首次调度" : $"快照 {Snapshot.SampledAt.UtcDateTime:HH:mm:ss} UTC")</span>
+    </div>
+    <dl class="readings">
+        <div><dt>AI 活动范围</dt><dd>@(Snapshot.RadiusJumps < 0 ? "全局" : $"周边 {Snapshot.RadiusJumps} 跳")</dd></div>
+        <div><dt>完整运行 / 简化运行</dt><dd>@all.Count(p => p.ObservedSystem && p.State != CapsuleerRunState.Standby) /
+            @all.Count(p => !p.ObservedSystem && p.State != CapsuleerRunState.Standby)</dd></div>
+        <div><dt>暂停 / 等待启动</dt><dd>@Snapshot.DormantPilots / @Snapshot.PendingStarts</dd></div>
+        <div><dt>调度中 / 已登记</dt><dd>@all.Count(u => u.State != CapsuleerRunState.Standby) / @all.Length</dd></div>
+        <div><dt>近 10 秒有动作</dt><dd>@all.Count(Recent)</dd></div>
+        <div><dt>正常等待</dt><dd>@all.Count(u => u.State == CapsuleerRunState.Waiting)</dd></div>
+        <div><dt>到期待执行</dt><dd>@all.Count(u => u.State == CapsuleerRunState.Due)</dd></div>
+        <div><dt>受阻 / 执行异常</dt><dd>@all.Count(u => u.State == CapsuleerRunState.Blocked) / @all.Count(u => u.State == CapsuleerRunState.Failed)</dd></div>
+        <div><dt>玩家所在星系的 AI / 场景已加载</dt><dd>@all.Count(p => p.ObservedSystem) / @(runtime?.MaterializedPilots.ToString() ?? "—")</dd></div>
+    </dl>
+    @if (Snapshot.RadiusJumps >= 0)
+    {
+        <p class="muted">玩家所在星系完整运行，周边 @Snapshot.NearbySystems 个星系按任务到期时间简化运行。超出范围的 AI 暂停，靠近后继续。</p>
+    }
+    <p class="muted">数据来自调度器内存，每 @CapsuleerEcology.SampleSeconds 秒最多采集一次。已登记仅统计目前驻留的飞行员。场景已加载为全服读数，可能与当前快照有时间差。</p>
+    @if (all.IsEmpty)
+    {
+        <p class="notice">尚无驻留的 AI。请在正常游戏或后台模拟开始后再查看。此页面不会唤醒 AI。</p>
+    }
+</section>
+
+<section class="card">
+    <h2>星系与任务</h2>
+    <div class="toolbar" style="gap:10px;flex-wrap:wrap;">
+        <label>查找<input maxlength="64" placeholder="星系名称、星系 ID 或飞行员编号" @bind="Query" @bind:event="oninput" @bind:after="ResetPage" /></label>
+        <label>职业
+            <select @bind="Career" @bind:after="ResetPage">
+                <option value="">所有职业</option>
+                <option value="Mining">采矿</option>
+                <option value="Hauling">运输</option>
+            </select>
+        </label>
+        <label>当前任务
+            <select @bind="Duty" @bind:after="ResetPage">
+                <option value="">所有任务</option>
+                @foreach (var item in Enum.GetValues<CapsuleerDuty>())
+                {
+                    <option value="@item">@TaskName(item)</option>
+                }
+            </select>
+        </label>
+        <label>调度状态
+            <select @bind="State" @bind:after="ResetPage">
+                <option value="">所有状态</option>
+                @foreach (var item in Enum.GetValues<CapsuleerRunState>())
+                {
+                    <option value="@item">@StateName(item)</option>
+                }
+            </select>
+        </label>
+        <label><input type="checkbox" @bind="ObservedOnly" @bind:after="ResetPage" /> 仅玩家所在星系</label>
+        <button type="button" class="secondary" @onclick="Reset">清除筛选</button>
+    </div>
+    @if (SelectedSystem is int system)
+    {
+        <p class="notice">已选星系 · @SystemName(system)（@system）</p>
+    }
+    @if (SelectedPilot is long followed)
+    {
+        <p class="notice">追踪 AI #@followed · 跨星系保留跟踪</p>
+    }
+    <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:12px 0;">
+        @foreach (var group in pilots.GroupBy(p => p.Duty).OrderByDescending(g => g.Count()))
+        {
+            <span class="badge">@TaskName(group.Key) · @group.Count()</span>
+        }
+    </div>
+    <div class="scroll" style="max-height:240px;">
+        <table>
+            <thead><tr><th>星系</th><th>人数</th><th>采矿 / 运输职业</th><th>近 10 秒有动作</th><th>已到期</th><th>受阻或异常</th></tr></thead>
+            <tbody>
+                @foreach (var group in pilots.GroupBy(p => p.SystemId).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Take(30))
+                {
+                    int id = group.Key;
+                    <tr @key="id">
+                        <td><button type="button" class="secondary" @onclick="() => SelectSystem(id)">@SystemName(id)</button></td>
+                        <td>@group.Count()</td>
+                        <td>@group.Count(p => p.Career == CapsuleerCareer.Mining) / @group.Count(p => p.Career == CapsuleerCareer.Hauling)</td>
+                        <td>@group.Count(Recent)</td><td>@group.Count(p => p.State == CapsuleerRunState.Due)</td><td>@group.Count(Problem)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="muted">按筛选后人数显示前 30 个星系。点星系名称查看当地情况，点飞行员编号追踪跨星系事件。职业来自调度岗位，任务取自最近观察到的工作。</p>
+    <div class="toolbar" style="gap:10px;flex-wrap:wrap;">
+        <span class="badge">匹配 @pilots.Length 人 · 第 @(current + 1) / @(lastPage + 1) 页</span>
+        <button type="button" class="secondary" disabled="@(current == 0)" @onclick="() => Page = current - 1">上一页</button>
+        <button type="button" class="secondary" disabled="@(current == lastPage)" @onclick="() => Page = current + 1">下一页</button>
+    </div>
+    <div class="scroll" style="max-height:420px;">
+        <table style="white-space:nowrap;">
+            <thead><tr><th>AI 编号</th><th>当前星系</th><th>职业</th><th>任务</th><th>状态</th><th>下一动作</th><th>任务期限</th><th>等待原因</th><th>货单序号</th></tr></thead>
+            <tbody>
+                @foreach (var p in pilots.Skip(current * PageSize).Take(PageSize))
+                {
+                    <tr @key="p.PilotId">
+                        <td><button type="button" class="secondary" @onclick="() => FollowPilot(p.PilotId)">#@p.PilotId</button></td>
+                        <td>@SystemName(p.SystemId)</td><td>@(p.Career == CapsuleerCareer.Mining ? "采矿" : "运输")</td>
+                        <td>@TaskName(p.Duty)</td><td>@StateName(p.State)</td><td>@ActionName(p.NextAction)</td>
+                        <td>@Schedule(p)</td><td>@(p.Reason ?? "—")</td><td>@(p.EmptyFreight ? $"{p.Shipment} · 无货" : p.Shipment?.ToString() ?? "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (pilots.Length == 0)
+        {
+            <p class="muted">没有符合条件的驻留飞行员。</p>
+        }
+    </div>
+</section>
+
+<section class="card">
+    <h2>近期活动</h2>
+    <p class="muted">按星系、搜索词和追踪编号筛选。为保留完整路线，职业、任务和状态筛选只影响上面的名单。全服保留最近 @CapsuleerEcology.EventLimit 条，时间按模拟时钟计算。</p>
+    <div class="toolbar" style="gap:8px;flex-wrap:wrap;">
+        @foreach (var kind in Kinds)
+        {
+            <span class="badge">@KindName(kind) · @events.Count(e => (e.Kind & kind) != 0)</span>
+        }
+    </div>
+    <div class="scroll" style="max-height:320px;">
+        <table>
+            <thead><tr><th>距快照</th><th>AI 编号</th><th>位置 / 航线</th><th>活动</th><th>任务</th><th>货单序号</th><th>矿种 ID / 数量</th><th>矿运货主与收货人</th></tr></thead>
+            <tbody>
+                @foreach (var evt in events)
+                {
+                    <tr>
+                        <td>@($"{Math.Max(0, Snapshot.ElapsedTicks - evt.ElapsedTicks) / (double)TimeSpan.TicksPerSecond:N0} 秒")</td>
+                        <td><button type="button" class="secondary" @onclick="() => FollowPilot(evt.PilotId)">#@evt.PilotId</button></td>
+                        <td>@(evt.FromSystem == evt.SystemId ? SystemName(evt.SystemId) : $"{SystemName(evt.FromSystem)} → {SystemName(evt.SystemId)}")</td>
+                        <td>@EventName(evt.Kind)</td><td>@TaskName(evt.Duty)</td><td>@(evt.Shipment?.ToString() ?? "—")</td>
+                        @if (evt.MiningCargo is { } cargo)
+                        {
+                            <td>@cargo.TypeId / @cargo.Quantity.ToString("N0")</td>
+                            <td title="@($"空间站 {cargo.Origin} → {cargo.Destination}")">#@cargo.Miner → #@cargo.Recipient</td>
+                        }
+                        else
+                        {
+                            <td>@(evt.MinedQuantity > 0 ? $"{evt.OreTypeId} / {evt.MinedQuantity:N0}" : "—")</td>
+                            <td>—</td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (events.Length == 0)
+        {
+            <p class="muted">尚无匹配事件。</p>
+        }
+    </div>
+</section>
+
+<section class="card">
+    <h2>全服调度与存档</h2>
+    <dl class="readings">
+        <div><dt>待处理任务</dt><dd>@(runtime?.Runtime.DueJobs.ToString() ?? "—")</dd></div>
+        <div><dt>最久到期延迟</dt><dd>@(runtime is null ? "—" : $"{TimeSpan.FromTicks(runtime.Runtime.OldestDelayTicks).TotalMilliseconds:N0} ms")</dd></div>
+        <div><dt>上次 AI 推进</dt><dd>@(runtime is null ? "—" : $"{runtime.Runtime.LastTurn.TotalMilliseconds:F2} ms")</dd></div>
+        <div><dt>最近存档等待 / 写入</dt><dd>@(Performance.LastCheckpoint is { } save ? $"{save.Wait.TotalMilliseconds:F1} / {save.Write.TotalMilliseconds:F1} ms" : "—")</dd></div>
+        <div><dt>近两分钟会话帧处理峰值</dt><dd>@(Performance.FrameHistory.IsDefaultOrEmpty ? "—" : $"{Performance.FrameHistory.Max(f => f.MaximumMilliseconds):F1} ms")</dd></div>
+    </dl>
+    @if (Snapshot.LastSlowHold is { } hold)
+    {
+        <p class="notice">最近一次包含 AI 动作的长时间持锁 · @SystemName(hold.SystemId) · #@hold.PilotId · @ActionName(hold.Action) · @($"{hold.Milliseconds:N1} ms")。数值包含持锁期间的其他工作。</p>
+    }
+    <p class="muted">最近 12 个耗时至少 250 ms 的 AI 动作。SQL 与垃圾回收耗时可能重叠。存档重叠仅说明发生时间相近。</p>
+    @if (Snapshot.SlowActions.IsEmpty)
+    {
+        <p>暂无慢动作记录。</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table>
+                <thead><tr><th>星系</th><th>AI 编号</th><th>动作</th><th>耗时 ms</th><th>SQL 次数 / ms</th><th>回收暂停 ms</th><th>存档重叠</th></tr></thead>
+                <tbody>
+                    @foreach (var slow in Snapshot.SlowActions)
+                    {
+                        <tr><td>@SystemName(slow.SystemId)</td><td>#@slow.PilotId</td><td>@ActionName(slow.Action)</td>
+                            <td>@slow.Milliseconds.ToString("F1")</td><td>@slow.SqlCommands / @slow.SqlMilliseconds.ToString("F1")</td>
+                            <td>@slow.GcMilliseconds.ToString("F1")</td><td>@(slow.CheckpointOverlap ? "是" : "否")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

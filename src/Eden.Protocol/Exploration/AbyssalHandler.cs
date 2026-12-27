@@ -10,7 +10,27 @@ namespace Eden.Protocol.Exploration;
 internal sealed class AbyssalHandler(IAbyssalDeadspace abyss, ISystemObjects systems, IProvingGrounds? proving = null)
     : ISelectedPilotCallHandler
 {
-    internal void Advance(PilotCallContext context) => context.Flight.RefreshAbyssal(abyss.Objects(context.Pilot.SystemId));
+    internal void Advance(PilotCallContext context)
+    {
+        var flight = context.Flight;
+        flight.RefreshAbyssal(abyss.Objects(context.Pilot.SystemId));
+        if (flight.AbyssalEntryDue)
+        {
+            flight.EndAbyssalEntry();
+            if (
+                abyss.Read(context.Pilot.PilotId) is { Status: AbyssalStatus.Active, Room: 0 } active
+                && active.SystemId == context.Pilot.SystemId
+                && context.Pilot.Position is not null
+            )
+            {
+                if (!flight.InBallpark)
+                {
+                    flight.Snapshot();
+                }
+                Notify(context, active);
+            }
+        }
+    }
 
     public PilotCallResult Call(
         PilotCallContext context,
@@ -34,6 +54,13 @@ internal sealed class AbyssalHandler(IAbyssalDeadspace abyss, ISystemObjects sys
             {
                 if (abyss.Read(context.Pilot.PilotId) is { } active)
                 {
+                    // A new room or reconnect can be ready before the flight service binds.
+                    context.Flight.EndAbyssalEntry();
+                    if (!context.Flight.InBallpark && context.Pilot.SystemId == active.SystemId && context.Pilot.Position is not null)
+                    {
+                        context.Flight.RefreshAbyssal(abyss.Objects(active.SystemId));
+                        context.Flight.Snapshot();
+                    }
                     Notify(context, active);
                 }
                 else if (proving?.Read(context.Pilot.SystemId, context.Pilot.PilotId) is { } arena)
@@ -68,16 +95,41 @@ internal sealed class AbyssalHandler(IAbyssalDeadspace abyss, ISystemObjects sys
             {
                 return new PilotCallResult.Failure("Invalid Abyssal request.");
             }
-            var objects = AbyssalRules.IsSystem(moved.Pilot.SystemId)
-                ? abyss.Objects(moved.Pilot.SystemId)
-                : systems.Load(moved.Pilot.SystemId);
-            context.Flight.RelocateAbyssal(moved.Pilot, objects);
-            context.ReleaseLocationReferences();
+            bool entering = false;
+            if (moved.Run.Status == AbyssalStatus.Deployed)
+            {
+                // A cooperative trace opens in place. The fleet has not left the origin grid.
+                context.Flight.RefreshAbyssal(abyss.Objects(context.Pilot.SystemId));
+            }
+            else
+            {
+                int destination = moved.Pilot.SystemId;
+                bool changingSystem = destination != context.Pilot.SystemId;
+                var objects = AbyssalRules.IsSystem(destination) ? abyss.Objects(destination) : systems.Load(destination);
+                context.Flight.RelocateAbyssal(moved.Pilot, objects);
+                if (changingSystem)
+                {
+                    // Intermediate conduits retain the existing ballpark and its location-bound services.
+                    context.ReleaseLocationReferences();
+                    entering = moved.Run.Status == AbyssalStatus.Active;
+                    if (entering)
+                    {
+                        context.Flight.BeginAbyssalEntry();
+                    }
+                    else
+                    {
+                        context.Flight.Snapshot();
+                    }
+                }
+            }
             foreach (var change in moved.Items)
             {
                 InventoryChangesWire.NotifyItemChange(context, change);
             }
-            Notify(context, moved.Run);
+            if (!entering)
+            {
+                Notify(context, moved.Run);
+            }
             return PilotCallResult.None;
         }
         catch (InvalidDataException error)

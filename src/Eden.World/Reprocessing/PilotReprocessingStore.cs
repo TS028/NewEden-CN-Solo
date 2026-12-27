@@ -189,6 +189,44 @@ internal sealed class PilotReprocessingStore(WorldDatabase database, TimeProvide
             .PercentModifiers(world, catalog, pilotId, DogmaAttributeId.RefiningYieldPercentage, now)
             .Aggregate(1d, (multiplier, bonus) => multiplier * (1 + bonus / 100));
 
+    // Quote the ore at a prospective NPC factory without moving the pilot or touching inventory.
+    internal static double FactoryOreEfficiency(
+        WorldAction world,
+        CatalogDbContext catalog,
+        long pilotId,
+        int stationId,
+        int typeId,
+        long now
+    )
+    {
+        if (
+            !SupportsNpcReprocessing(catalog, stationId)
+            || catalog.Definitions.Find(CatalogData.Sde.NpcStations, (long)stationId)?.ReprocessingEfficiency is not double efficiency
+        )
+        {
+            return 0;
+        }
+        var bonuses = ProcessingBonuses(world, catalog, pilotId, typeId, efficiency, AugmentationMultiplier(world, catalog, pilotId, now));
+        double yield = bonuses.Skills.Aggregate(bonuses.Station, (value, multiplier) => value * multiplier);
+        return Math.Clamp(yield * (double)world.Settings.Industry.ReprocessingEfficiency, 0, 1);
+    }
+
+    private static (double Station, double[] Skills) ProcessingBonuses(
+        WorldAction world,
+        CatalogDbContext catalog,
+        long pilotId,
+        int typeId,
+        double stationEfficiency,
+        double augmentationMultiplier
+    )
+    {
+        int processing = checked((int)Attribute(catalog, typeId, DogmaAttributeId.ReprocessingSkillType));
+        int[] skills = [(int)ReprocessingSkill.Reprocessing, (int)ReprocessingSkill.ReprocessingEfficiency, processing];
+        var bonuses = skills.Where(skill => skill != 0).Select(skill => SkillMultiplier(world, catalog, pilotId, skill)).ToArray();
+        double station = processing == 0 ? stationEfficiency : stationEfficiency * augmentationMultiplier;
+        return (station, bonuses);
+    }
+
     private static ReprocessingQuote Quote(
         WorldAction world,
         CatalogDbContext catalog,
@@ -223,21 +261,29 @@ internal sealed class PilotReprocessingStore(WorldDatabase database, TimeProvide
             // Empty recoverables let the native window mark an unsupported input as restricted.
             return new(item.Id, item.TypeId, 0, item.Quantity, 0, stationEfficiency, []);
         }
-        int processingSkill =
-            scrapmetal || alchemy ? 0 : checked((int)Attribute(catalog, item.TypeId, DogmaAttributeId.ReprocessingSkillType));
-        int[] skills =
-            alchemy ? []
-            : scrapmetal ? [(int)ReprocessingSkill.ScrapmetalProcessing]
-            : [(int)ReprocessingSkill.Reprocessing, (int)ReprocessingSkill.ReprocessingEfficiency, processingSkill];
+        double[] skills;
+        if (alchemy)
+        {
+            stationEfficiency = 1;
+            skills = [];
+        }
+        else if (scrapmetal)
+        {
+            skills = [SkillMultiplier(world, catalog, pilot.Id, (int)ReprocessingSkill.ScrapmetalProcessing)];
+        }
+        else
+        {
+            (stationEfficiency, skills) = ProcessingBonuses(
+                world, catalog, pilot.Id, item.TypeId, stationEfficiency, augmentationMultiplier
+            );
+        }
         var input = new ReprocessingInput(
             item.Id,
             item.TypeId,
             item.Quantity,
             checked((int)definition.PortionSize.Value),
-            alchemy ? 1
-                : processingSkill == 0 ? stationEfficiency
-                : stationEfficiency * augmentationMultiplier,
-            skills.Where(skill => skill != 0).Select(skill => SkillMultiplier(world, catalog, pilot.Id, skill)).ToArray(),
+            stationEfficiency,
+            skills,
             [],
             alchemy ? 1 : world.Settings.Industry.ReprocessingEfficiency
         );

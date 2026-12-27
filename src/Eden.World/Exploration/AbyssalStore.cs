@@ -276,7 +276,7 @@ internal sealed partial class AbyssalStore(
                 ? new[] { r.SystemId, r.OriginSystemId }
                 : []
         );
-        using var transaction = Live.Economy.Begin(new(pilots: [pilotId], systems: destinations));
+        using var transaction = Live.Economy.Begin(new(pilots: [pilotId], ships: [shipId], systems: destinations));
         using CatalogDbContext catalog = new(database.CatalogPath);
         var pilot = RequirePilot(transaction, pilotId, shipId);
         var participant = transaction.Set<SavedAbyssalParticipant>().Find(pilotId);
@@ -313,7 +313,13 @@ internal sealed partial class AbyssalStore(
                 )
                 .Any();
             var layout = AbyssalEnvironmentStore.RoomLayout(run, room);
-            AbyssalRules.RequireConduit(new(position.X, position.Y, position.Z), layout.Conduit, hostiles);
+            AbyssalRules.RequireConduit(
+                new(position.X, position.Y, position.Z),
+                layout.Conduit,
+                hostiles,
+                catalog.RequireItem(pilot.ActiveShip.TypeId).Radius ?? 0,
+                database.Catalog.Items[ConduitType(room)].Radius ?? 0
+            );
             participant.OutsideSince = 0;
             if (room + 1 == AbyssalRules.RoomCount)
             {
@@ -411,9 +417,12 @@ internal sealed partial class AbyssalStore(
                 .ToArray();
         });
 
+    private static int ConduitType(int room) =>
+        room == AbyssalRules.RoomCount - 1 ? AbyssalRules.OriginConduit : AbyssalRules.TransferConduit;
+
     private IReadOnlyList<StaticSpaceObject> RoomObjects(WorldAction world, SavedAbyssalRun run, int room)
     {
-        int typeId = room == AbyssalRules.RoomCount - 1 ? AbyssalRules.OriginConduit : AbyssalRules.TransferConduit;
+        int typeId = ConduitType(room);
         var layout = AbyssalEnvironmentStore.RoomLayout(run, room);
         var type = database.Catalog.Items[typeId];
         bool open = !world

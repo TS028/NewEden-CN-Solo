@@ -5,6 +5,7 @@ using Eden.Data.World.Docking;
 using Eden.Gameplay.Characters;
 using Eden.Gameplay.Combat;
 using Eden.Gameplay.Docking;
+using Eden.Gameplay.Exploration;
 using Eden.Gameplay.Flight;
 using Eden.Gameplay.Mining;
 using Eden.Gameplay.Propulsion;
@@ -230,7 +231,7 @@ public sealed partial class SqliteWorld
                     initialVelocity,
                     NpcMotion.Position(npc),
                     NpcMotion.Velocity(npc),
-                    npc.Navigation != NpcNavigationState.Warping,
+                    npc.Navigation != NpcNavigationState.Warping && !AbyssalEnvironmentRules.IsSupportPylon(npc.AnchorKind, npc.TypeId),
                     Fixed: npc.Role == NpcRole.MissionStructure
                 )
             );

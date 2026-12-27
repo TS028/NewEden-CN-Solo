@@ -4,7 +4,23 @@ using Eden.Gameplay.Insurance;
 
 namespace Eden.Gameplay.Combat;
 
-public sealed record NpcWeaponContact(long TargetId, int TurretTypeId, long StartedAt, double Duration);
+public enum NpcWeaponVisual
+{
+    Default,
+    ShieldTransfer,
+    ArmorTransfer,
+    Missile,
+    Projectile,
+    Disintegrator,
+}
+
+public sealed record NpcWeaponContact(long TargetId, int TurretTypeId, long StartedAt, double Duration)
+{
+    public NpcWeaponVisual Visual { get; init; }
+    public long MissileId { get; init; }
+    public int ChargeTypeId { get; init; }
+    public int ChargeGroupId { get; init; }
+}
 
 public sealed record NpcTargetCandidate(long PilotId, long ShipId);
 

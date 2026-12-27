@@ -352,9 +352,24 @@ internal static class CapsuleerFreight
         return true;
     }
 
-    internal static void Deliver(WorldAction world, long pilot, long ship, int station, FreightManifest freight)
+    internal static void Deliver(WorldAction world, long pilot, long ship, int station, FreightManifest freight, Action? delivered = null)
     {
         var replay = station == freight.Destination ? (world as EconomyTransaction)?.BotReplayOwner : null;
+        if (freight.MiningCargo is not null)
+        {
+            if (CapsuleerMiningFreight.Unload(world, pilot, ship, station, freight, returned: false))
+            {
+                if (delivered is not null)
+                {
+                    world.AfterCommit(delivered);
+                }
+                if (replay is not null)
+                {
+                    world.AfterCommit(replay.CountCapsuleerDelivery);
+                }
+            }
+            return;
+        }
         foreach (var stack in freight.Stacks)
         {
             if (
@@ -365,6 +380,11 @@ internal static class CapsuleerFreight
             )
             {
                 continue;
+            }
+            if (delivered is not null && station == freight.Destination && item.Quantity > 0 && stack.Quantity > 0)
+            {
+                world.AfterCommit(delivered);
+                delivered = null;
             }
             if (replay is not null && item.Quantity > 0 && stack.Quantity > 0)
             {

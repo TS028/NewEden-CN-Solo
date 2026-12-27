@@ -98,12 +98,16 @@ try {
     Copy-Item -LiteralPath $controlOut -Destination (Join-Path $packageDir 'Control') -Recurse -Force
     Copy-Item -Path (Join-Path $gmOut '*') -Destination $packageDir -Recurse -Force
 
-    foreach ($doc in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+    foreach ($doc in @('README.md', 'RELEASE_NOTES.md', 'UPGRADE.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+                       'docs\images\v1.2\gm.png', 'docs\images\v1.2\commands.png',
+                       'docs\images\v1.2\battlefield.png', 'docs\images\v1.2\ecology.png')) {
         $sourceDoc = Join-Path $repoRoot $doc
         if (-not (Test-Path -LiteralPath $sourceDoc -PathType Leaf)) {
             throw "缺少发布文档：$doc"
         }
-        Copy-Item -LiteralPath $sourceDoc -Destination (Join-Path $packageDir $doc) -Force
+        $destDoc = Join-Path $packageDir $doc
+        [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($destDoc))
+        Copy-Item -LiteralPath $sourceDoc -Destination $destDoc -Force
     }
     $licensesDir = Join-Path $repoRoot 'licenses'
     if (-not (Test-Path -LiteralPath $licensesDir -PathType Container)) {
@@ -112,11 +116,15 @@ try {
     Copy-Item -LiteralPath $licensesDir -Destination (Join-Path $packageDir 'licenses') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot 'launcher\config.example.json') -Destination (Join-Path $packageDir 'config.example.json') -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot 'launcher\scripts\setup.ps1') -Destination (Join-Path $packageDir 'setup.ps1') -Force
+    $clientTools = Join-Path $packageDir 'tools'
+    New-Item -ItemType Directory -Path $clientTools -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\DevelopmentClient.ps1') -Destination $clientTools
 
     foreach ($expected in @(
             (Join-Path $packageDir 'EdenGM.exe'),
             (Join-Path $packageDir 'zh.js'),
             (Join-Path $packageDir 'default-portrait.jpg'),
+            (Join-Path $packageDir 'tools\DevelopmentClient.ps1'),
             (Join-Path $packageDir 'Control\EdenControl.exe'),
             (Join-Path $packageDir 'Server\Eden.Server.exe')
         )) {
@@ -129,8 +137,9 @@ try {
     Get-ChildItem -LiteralPath $packageDir -Recurse -File -Filter '*.pdb' | Remove-Item -Force
     $forbidden = Get-ChildItem -LiteralPath $packageDir -Recurse -Force | Where-Object {
         $name = $_.Name
-        $name -match '(?i)\.(sqlite|sqlite-wal|sqlite-shm|sqlite-journal|pickle|ccp|pfx|key|pem|log)$' -or
-        $name -in @('config.json', 'LocalAdmin.xml', 'administrators.json', 'data', 'Profile', 'Backups')
+        $name -match '(?i)(\.sqlite(?!\.dll$)([.-].*)?$|\.(db|pickle|ccp|pfx|p12|key|pem|log|trx|dmp|bak|zip|7z)$|\.administrators\.json$|\.admin-keys$|^\.env\.)' -or
+        $name -in @('config.json', 'LocalAdmin.xml', 'administrators.json', 'data', 'Profile', 'Backups',
+                    'tq', 'ResFiles', 'exefile.exe', 'test.txt', 'eden-launcher.json', 'launcher-options.json', '.git', '.env')
     }
     if ($forbidden) {
         throw ("发布目录包含不应分发的文件：`n{0}" -f (($forbidden | ForEach-Object FullName) -join "`n"))

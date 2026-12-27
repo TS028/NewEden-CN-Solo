@@ -174,7 +174,8 @@ public sealed partial class WreckTests
                         hullGroup,
                         hullCategory
                     ),
-                    new() { [InventoryColumn.Quantity] = packagedQuantity, [InventoryColumn.StackSize] = packagedQuantity }
+                    // invCache derives the previous quantity from ixStackSize when splitting a stack.
+                    new() { [InventoryColumn.StackSize] = packagedQuantity }
                 )
             );
             previousLocation = new()

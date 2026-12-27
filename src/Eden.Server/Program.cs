@@ -421,6 +421,9 @@ internal static class Program
             var marketMaintenance = services.GetRequiredService<MarketMaintenance>();
             lifetime.OnStop(nameof(MarketMaintenance), marketMaintenance.DisposeAsync);
             marketMaintenance.Start();
+            var sandboxMaintenance = services.GetRequiredService<SandboxBattlefieldMaintenance>();
+            lifetime.OnStop(nameof(SandboxBattlefieldMaintenance), sandboxMaintenance.Dispose);
+            sandboxMaintenance.Start();
             var concordMaintenance = services.GetRequiredService<ConcordMaintenance>();
             lifetime.OnStop(nameof(ConcordMaintenance), concordMaintenance.Dispose);
             concordMaintenance.Start();
@@ -511,7 +514,7 @@ internal static class Program
             );
             if (!server.IsCompleted && !shutdown.IsCancellationRequested)
             {
-                services.GetRequiredService<CapsuleerActivitySource>().StartUnattended();
+                services.GetRequiredService<CapsuleerActivitySource>().StartConfiguredSimulation();
                 population.Start(shutdown.Token);
                 readiness.Open(
                     new(

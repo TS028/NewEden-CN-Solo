@@ -42,5 +42,6 @@ public interface ICapsuleerUpdateDiagnostics
 public interface ICapsuleerDiagnostics
 {
     CapsuleerRuntimeSummary Read();
+    CapsuleerEcology ReadEcology() => CapsuleerEcology.Empty;
     CapsuleerFailureDetail? Failure(long pilotId) => null;
 }

@@ -4,8 +4,10 @@ using Eden.Data.World.Corporations;
 using Eden.Data.World.Inventory;
 using Eden.Data.World.Market;
 using Eden.Gameplay.Capsuleers;
+using Eden.Gameplay.Corporations;
 using Eden.Gameplay.Docking;
 using Eden.Gameplay.Fittings;
+using Eden.Gameplay.Industry;
 using Eden.Gameplay.Inventory;
 using Eden.Gameplay.Market;
 using Eden.Gameplay.Mining;
@@ -163,7 +165,33 @@ internal sealed partial class CapsuleerIndustry
             BoardKit(world, catalog, docked, kit!, now, replacesShip: loss!.ShipId);
             return new(true, bids.Length > 0, null);
         }
-        if (funded)
+        // A corporate factory may already be making this hull or fit. Reserve only the demand due
+        // inside this recovery window. A finished item must still be issued from physical stock.
+        bool awaitingProduction = false;
+        if (usable && corporation is not null && now < orderDeadline)
+        {
+            var pending = world
+                .StationInstalledIndustryJobs(station)
+                .Where(job =>
+                    job.OutputCorporationId == corporation.Id
+                    && job.Activity == IndustryActivity.Manufacturing
+                    && job.OutputFlagId == CorporationStorageRules.MarketDeliveriesFlag
+                    && (job.OutputLocationId ?? job.StationId) == station
+                    && job.SuspendedAt is null
+                    && job.CapsuleerSuspendedTicks is null
+                    && job.EndTime <= orderDeadline.Value
+                )
+                .ToLookup(job => job.ProductTypeId, job => (long)job.OutputQuantity);
+            if (missing.Any(part => pending.Contains(part.TypeId)))
+            {
+                awaitingProduction = true;
+                missing = missing
+                    .Select(part => part with { Quantity = (int)Math.Max(0, part.Quantity - pending[part.TypeId].Sum()) })
+                    .Where(part => part.Quantity > 0)
+                    .ToArray();
+            }
+        }
+        if (funded && !awaitingProduction)
         {
             var result = ShopReplacement(
                 world,

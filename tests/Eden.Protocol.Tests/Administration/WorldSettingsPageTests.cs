@@ -301,6 +301,21 @@ public sealed class WorldSettingsPageTests
     }
 
     [Fact]
+    public void BotRadiusRoundTripsAndCanBeChangedIndependently()
+    {
+        var form = SettingsForm.From(new());
+        Assert.Equal(1, form.SimulationRadiusJumps);
+        var original = new WorldConfigurationDraft { Settings = form.Build() };
+        form.SimulationRadiusJumps = -1;
+        var draft = new WorldConfigurationDraft { Settings = form.Build() };
+        Assert.Equal(-1, SettingsForm.From(draft.Settings).SimulationRadiusJumps);
+        var change = Assert.Single(ConfigurationDisplay.Compare(original, draft));
+        Assert.Equal(("AI 活动范围", "1 跳", "全局模拟"), (change.Field, change.Before, change.After));
+        form.SimulationRadiusJumps = 4;
+        Assert.False(Validator.TryValidateObject(form, new(form), [], true));
+    }
+
+    [Fact]
     public void PopulationControlsRoundTripPreserveLegacyPreferencesAndValidateRanges()
     {
         CapsuleerPopulationPolicy policy = new(false, false, false, 2.5m, 9)

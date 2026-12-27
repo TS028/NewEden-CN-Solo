@@ -76,7 +76,7 @@ internal sealed class WorldSetupRequest(WorldDatabase database, WorldSetupState 
         };
     }
 
-    public void Prepare(string document, string author)
+    public void Prepare(string document, string author, string market = "")
     {
         lock (_gate)
         {
@@ -84,7 +84,26 @@ internal sealed class WorldSetupRequest(WorldDatabase database, WorldSetupState 
             {
                 throw new InvalidOperationException("World setup has already been approved.");
             }
+            if (market is not ("" or "progressive"))
+            {
+                throw new InvalidDataException("Unknown first-start market choice.");
+            }
+            if (market == "progressive" && (!state.NewWorld || !string.IsNullOrWhiteSpace(document)))
+            {
+                throw new InvalidDataException("离线快捷创建仅适用于新世界的空白草稿。请使用下方按钮提交已有配置。");
+            }
             var draft = string.IsNullOrWhiteSpace(document) ? Draft() : WorldSetupStore.Parse(document);
+            if (market == "progressive")
+            {
+                var economy = draft.Settings.Economy with
+                {
+                    StandardMarket = false,
+                    ProgressiveMarkets = true,
+                    RegionalHubSupply = true,
+                    BeginnerMarketSupply = true,
+                };
+                draft = draft with { Settings = draft.Settings with { Economy = economy } };
+            }
             _pending = WorldSetupStore.Approve(database, state, draft, author);
         }
     }

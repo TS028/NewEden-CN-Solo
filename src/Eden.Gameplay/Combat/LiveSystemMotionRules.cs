@@ -1,5 +1,6 @@
 using Eden.Gameplay.Docking;
 using Eden.Gameplay.Dogma;
+using Eden.Gameplay.Exploration;
 using Eden.Gameplay.Flight;
 using Eden.Gameplay.Mining;
 
@@ -103,7 +104,7 @@ public static class LiveSystemMotionRules
                     initial,
                     next.Position,
                     next.Velocity,
-                    npc.Navigation != NpcNavigationState.Warping,
+                    npc.Navigation != NpcNavigationState.Warping && !AbyssalEnvironmentRules.IsSupportPylon(npc.AnchorKind, npc.TypeId),
                     Fixed: npc.Role is NpcRole.MissionStructure or NpcRole.Sentry
                 )
             );

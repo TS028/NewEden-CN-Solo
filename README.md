@@ -1,164 +1,121 @@
-# 新伊甸单机版（NewEden-CN-Solo）
+# 新伊甸单机版 · NewEden-CN-Solo
 
-一个面向中文用户的 EVE Online 离线单机服务器与本地管理工具，基于
-[Eden-Server](https://github.com/Deep-Space-Simulations/Eden-Server) 修改。提供中文界面与中文词库、上帝模式（GM）管理页、本地启动器和 `EdenControl` 控制程序，方便在一台 Windows 电脑上启动、管理和游玩自己的离线世界。
+在 Windows 上运行自己的离线世界。用中文 GM 面板管理角色和舰船，在普通零安星系编排红蓝舰队，或沿星门航线观察采矿、运输和护航 AI。
 
-> **重要声明**
+**首次游玩**请选 Windows x64 自包含包，按下方步骤准备客户端副本和目录数据。**已有 v1.0.0 世界**请先读[升级与回退指南](UPGRADE.md)。[本版更新说明](RELEASE_NOTES.md)包含主要玩法和限制。
+
+> 项目基于 [Eden-Server](https://github.com/Deep-Space-Simulations/Eden-Server) 修改。游戏文件由玩家合法自行准备。仅支持 Windows 24.01 **Build 3662168**，不随附客户端、游戏资源、游戏数据库、个人存档或本地凭据。
 >
-> - 本项目**不包含** EVE Online 客户端、游戏资源、`catalog.sqlite`、`world.sqlite`、管理员凭据或任何个人数据。
-> - 你需要自行准备合法的 EVE Online 客户端（Windows，24.01，**Build 3662168**），并自行生成或提供匹配的游戏数据目录。
-> - 本项目与 CCP hf. 没有关联，也未获 CCP 认可或赞助。EVE Online 及相关商标、素材归 CCP 所有。请遵守 CCP EULA 与当地法律，仅用于个人离线学习或实验，**不要把服务暴露到公网**。
-> - 本项目是 Eden 的修改版，修改内容与上游的 MIT 许可说明见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+> 本项目与 CCP hf. 没有关联，未获其认可或赞助。EVE Online 及相关商标、素材归 CCP 所有。请遵守 CCP EULA 与当地法律，仅用于个人离线学习或实验。不要将服务开放到公网。
 
-## 功能概览
+## 先选安装方式
 
-- **中文界面与中文词库**：从本地客户端 `localization_fsd_zh` 加载中文名称，支持中文俗称、分类、市场分组浏览与检索。
-- **上帝模式（GM）管理页**：本地管理后台，覆盖角色/账号、物品目录与发放、市场与空间站、地点搜索与传送、蓝图与制造、钱包/声望、服务器状态、自定义物品属性覆写等功能（具体以页面实际显示为准）。
-- **本地启动器**：`EdenGM.exe` 用 WebView2 打开本机管理页，内置开服、启动游戏、安全停服、配置向导、本地管理员自动登录，以及独立的「角色管理」弹窗（离线修改角色名、裁剪自定义本地/二次元头像，内置原创默认头像 `Cantabile` 并支持一键恢复 3D 头像）。
-- **`EdenControl` 控制程序**：负责校验客户端版本、准备本地登录参数、启动/停止服务端与启动游戏客户端。
-- **单机数据流程**：世界数据保存在本地；首次启动通过向导生成随机本地管理员密码，并用 Windows DPAPI 加密保存。
-- **可复现发布**：`EdenGM`、`EdenControl` 与服务端可打包为自包含或依赖框架的 Windows 发布包，由 GitHub Actions 自动构建。
-
-## 环境要求
-
-| 场景 | 要求 |
+| 你手上的文件 | 还需准备 |
 | --- | --- |
-| 运行发布包 | Windows 10/11 x64；EVE Online 客户端 Build 3662168；自包含包无需安装 .NET，依赖框架包需要 .NET 10 Runtime 与 Windows Desktop Runtime；Windows 10 较旧版本可能需要安装 Microsoft Edge WebView2 Runtime |
-| 从源码运行 | Windows 10/11 x64；.NET 10 SDK；PowerShell 7；Python 3.11 或更高版本（仅生成目录数据时需要）；EVE Online 客户端 Build 3662168 |
-| 游戏客户端 | 目录中包含 `tq` 与 `ResFiles`；启动时会校验 `tq/start.ini`、`tq/code.ccp`、`tq/bin64/exefile.exe`、`tq/bin64/blue.dll` 的 SHA-256 |
+| `win-x64-self-contained.zip`，推荐 | Windows 10/11 x64、Microsoft Edge WebView2 Runtime。包中自带 .NET 运行时 |
+| `win-x64-framework-dependent.zip`，小体积 | 除上述系统与 WebView2 外，还要安装 x64 的 .NET 10 Windows Desktop Runtime 和 ASP.NET Core Runtime |
+| 源码，或需要首次生成目录数据库 | Windows x64、PowerShell 7、.NET 10 SDK。生成目录另需 64 位 Python 3.11 或更高版本 |
 
-## 快速开始（发布包）
+两个玩家包任选一个。下载后可在 PowerShell 中用 `Get-FileHash -Algorithm SHA256 -LiteralPath "完整压缩包文件名.zip"` 与同版 `SHA256SUMS.txt` 核对。请解压到**旧版、源码树和游戏目录以外的独立空文件夹**，避免初始化脚本识别为源码安装或启动器读到上层配置。以下命令使用 PowerShell 7，示例中的 X 盘和文件夹请替换为自己的位置。
 
-发布包由 GitHub Actions 生成，包含 `EdenGM.exe`、`Control/`、`Server/`、`config.example.json`、`setup.ps1`、`licenses/` 等文件。
+## 第一次开服
 
-1. 下载并解压发布压缩包（例如 `NewEden-CN-Solo-v1.0.0-win-x64-self-contained.zip`）到一个新目录。
-2. 准备数据目录：
-   - 如果你已有 Eden 单机数据目录，把其中的 `data` 目录整体复制到发布包的 `Server\data`（或稍后在 `config.json` 中把 `dataDir` 指向已有数据目录）。至少需要 `catalog.sqlite`；已有世界还需要 `world.sqlite`。
-   - 如果还没有数据，请使用源码仓库按下面的“从源码启动”生成 `catalog.sqlite`，然后把生成的 `data` 目录复制到 `Server\data`。发布包本身不包含游戏数据，也不包含目录生成脚本。
-3. 初始化配置（推荐，PowerShell 7）：
-   ```powershell
-   .\setup.ps1 -ClientRoot "X:\Path\To\EVE-3662168"
-   ```
-   `-ClientRoot` 指向包含 `tq` 与 `ResFiles` 的客户端目录。脚本会校验 Build 3662168 文件、写入 `config.json`、生成随机本地管理员凭据并加密保存。也可以直接跳到第 4 步，首次运行 `EdenGM.exe` 时在配置向导中选择客户端目录并自动完成初始化。
-4. 运行 `EdenGM.exe`。首次进入后：
-   - 点击「配置」或按向导选择客户端目录，确认服务端路径（默认 `Server\Eden.Server.exe`）与数据目录；
-   - 在管理后台完成世界初始化（例如导入市场预设、设置世界参数），然后回到控制台点击「开服」；
-   - 世界就绪后点击「启动游戏」启动客户端。
-5. 后台页面、账号与更多操作参见 [`docs/launcher.md`](docs/launcher.md) 和上游文档。
+### 1. 准备独立客户端
 
-## 从源码启动
-
-在仓库根目录使用 PowerShell 7：
+选择同时含有 `tq` 和 `ResFiles` 的 Build 3662168 原目录。关闭游戏，为完整副本预留磁盘空间。目标目录应为空，且与原目录互不嵌套。在解压目录或源码根目录运行一次以下命令。
 
 ```powershell
-# 1. 准备一个测试用客户端副本（不要直接修改你的正式客户端）
-.\tools\DevelopmentClient.ps1 -PrepareFrom "X:\Path\To\EVE-3662168" -DevelopmentRoot "X:\EdenDev\3662168"
+.\tools\DevelopmentClient.ps1 -PrepareFrom "X:\Games\EVE-3662168" -DevelopmentRoot "X:\EdenDev\3662168"
+```
 
-# 2. 生成匹配的游戏目录数据 catalog.sqlite
-.\tools\Setup-Catalog.ps1 -DevelopmentRoot "X:\EdenDev\3662168"
+以后在启动器中选择 **X:\EdenDev\3662168**，也就是新副本的根目录。已有经该脚本准备好的匹配副本可复用。缺少准备标记或校验失败时，请检查版本、资源缓存和复制是否完成，切勿手动补标记或直接选择日常游戏目录。
 
-# 3. 构建并初始化本地配置（会生成 launcher\config.json 与本地管理员凭据）
-.\launcher\scripts\setup.ps1 -ClientRoot "X:\Path\To\EVE-3662168"
+### 2. 放好目录数据库
 
-# 4. 启动 GM 控制台
+- 已有匹配的 `catalog.sqlite` 时，将它复制到玩家包的 `Server\data\catalog.sqlite`。首次安装可自行新建 `data` 文件夹。
+- 没有目录数据库时，另取同版本源码，在**源码根目录**执行下面的命令。生成工具需要 .NET SDK、Python 和匹配的静态数据归档。首次运行若本机没有缓存会尝试联网下载并校验归档，也可通过 `-Archive` 指定已有的对应归档。
+
+```powershell
+.\tools\Setup-Catalog.ps1 -DevelopmentRoot "X:\EdenDev\3662168" -Output ".\src\Eden.Server\data\catalog.sqlite"
+```
+
+请在新源码目录生成。以上命令指定了输出文件，避免沿用旧版设置的 `EDEN_DATA_DIR`。如目标文件已存在，先备份或另选空目录。使用玩家包时，将生成的文件复制到上方位置。新世界由服务端创建，无需下载别人的存档。
+
+### 3. 启动本机管理台
+
+在**玩家包根目录**执行以下命令，或运行 `EdenGM.exe`，按首次配置向导选择准备好的副本。初始化会生成本机配置和随机管理员凭据，并使用 Windows 当前用户的 DPAPI 加密保存。
+
+```powershell
+.\setup.ps1 -ClientRoot "X:\EdenDev\3662168"
+.\EdenGM.exe
+```
+
+1. 点击「开服」，等待管理页加载。新世界没有市场快照时，点击「使用离线渐进市场创建并启动」。如需标准市场，请先导入匹配的订单快照。自定义世界配置使用高级设置和标准创建按钮。
+2. 等待世界就绪，必要时点击「刷新后台」。进入「上帝模式」确认角色、停靠点和当前舰船。
+3. 点击「启动游戏」。如果希望吉他 4-4 有 GM 供货，首次在「吉他供货」中选择需要的商品并铺货。后续在支持的市场模式下可以恢复已登记的供货。
+4. 结束时先正常退出游戏，再点「安全停服」。等服务停止后再备份整个数据目录。
+
+## 第一次试什么
+
+### 中文 GM 面板
+
+在「舰船与物品」输入“毒蜥”、英文名或 TypeID，先核对页面上方的目标角色和停靠点，再选择发往机库或礼品队列。中文词库需要客户端中的 `localization_fsd_zh`，缺失时部分物品会显示英文或 ID。启动器「角色管理」支持离线改名、自定义头像、默认头像 Cantabile 和恢复 3D 头像。
+
+![GM 舰船与物品分区中搜索毒蜥级](docs/images/v1.2/gm.png)
+
+### 零安沙盒战场
+
+在普通 0.0 星系出站后打开「沙盒战场」`/battlefield`。选择「AI 玩家小队 0.0 遭遇战」，把纳米风筝队填入红队、反收割队填入蓝队，再调整两队成员和距离。部署后可观战、增援、重赛或清场。战场单位只在内存中运行，不进入真实资产、市场、声望或击杀榜。
+
+![五种小队预设和菱形 NPC 混编选项](docs/images/v1.2/battlefield.png)
+
+### 看 AI 如何跟随你移动
+
+打开「AI 生态」`/ecology`，观察完整运行、简化运行和暂停的人数。默认本星系完整运行，周边一跳简化运行，更远的 AI 暂停。穿过星门后再次查看。暂停的角色仍占用人口名额，空间站或矿带的存在并不保证有常驻 AI。
+
+![隔离测试世界中 AI 的周边一跳调度与星系任务](docs/images/v1.2/ecology.png)
+
+### 在游戏里打开维护窗口
+
+先在 GM 页「游戏内指令」核对账号权限。修改权限后需重新登录游戏。在游戏聊天框输入 `/gm` 查看指令，获授权后可用 `/gm menu` 打开维修与补电菜单。若客户端占用单斜杠，尝试 `//gm` 或 `//gm menu`。
+
+![游戏内指令分区说明权限、命令与维护菜单](docs/images/v1.2/commands.png)
+
+## 从源码运行与打包
+
+完成上面的副本准备和目录生成后，在源码根目录执行以下命令。初始化脚本会构建服务端、控制程序和 GM 启动器。只有在已完成构建时才使用 `-SkipBuild`。
+
+```powershell
+.\launcher\scripts\setup.ps1 -ClientRoot "X:\EdenDev\3662168"
 .\launcher\EdenGM\bin\Release\net10.0-windows\EdenGM.exe
 ```
 
-说明：
+以下命令只在本地 `release-dist` 目录生成 Windows 玩家包。源码中的 `AGENTS.md`、`docs/README.md` 和 `docs/development-client.md` 提供开发说明。仓库的 Actions 工作流支持手动构建，推送版本标签会触发发布流程。
 
-- `Setup-Catalog.ps1` 需要 Python 3.11+ 和 .NET 10 SDK；它会在 `src\Eden.Server\data` 生成 `catalog.sqlite`。`setup.ps1` 默认使用该数据目录。
-- 如需跳过 `setup.ps1` 中的构建步骤，可加 `-SkipBuild`。
-- 仅构建服务端：`dotnet build src\Eden.Server`；仅构建启动器：`dotnet build launcher\EdenGM\EdenGM.csproj -c Release`。
-- 详细的上游开发与测试说明见 [`AGENTS.md`](AGENTS.md)、[`docs/README.md`](docs/README.md) 与 [`docs/development-client.md`](docs/development-client.md)。
-
-## 配置说明
-
-配置文件位置：
-
-- 源码：`launcher\config.json`
-- 发布包：包根目录 `config.json`
-
-该文件已被 `.gitignore` 忽略，**不要提交**。字段说明（默认值见 [`launcher/config.example.json`](launcher/config.example.json)）：
-
-| 字段 | 说明 | 默认 |
-| --- | --- | --- |
-| `clientRoot` | EVE Build 3662168 客户端目录，包含 `tq` 与 `ResFiles` | 空（由配置向导设置） |
-| `serverExe` | 服务端可执行文件；相对路径基于配置文件所在目录 | 源码 `..\src\Eden.Server\bin\Release\net10.0\Eden.Server.exe`；发布包 `Server\Eden.Server.exe` |
-| `serverWorkingDir` | 服务端工作目录 | 自动推导；源码为 `src\Eden.Server`，发布包为 `Server` |
-| `dataDir` | 数据目录（`catalog.sqlite`、`world.sqlite` 等所在目录） | 服务端工作目录下的 `data` |
-| `dotnetRoot` | 可选：为服务端/控制程序指定 `DOTNET_ROOT` | 空 |
-| `adminPort` | 本地管理后台 HTTP 端口 | `26003` |
-| `gamePort` | 游戏端口 | `26000` |
-| `gatewayPort` | HTTP 网关/API 端口 | `26001` |
-| `adminUser` | 本地管理员用户名 | `LocalAdmin` |
-| `credentialFile` | DPAPI 加密的本地管理员凭据文件（相对配置文件目录） | `LocalAdmin.xml` |
-| `pilotName` | 启动器使用的登录账号标识（`Pilot` / `Wing`） | `Pilot` |
-| `defaultCharacterName` | 新世界初始化时的默认 1 号角色名 | `Cantabile` |
-
-`launcher/config.example.json` 中留空的字段表示由 `setup.ps1` 或启动器按上表默认值自动探测/填充。本地凭据文件通过当前 Windows 用户的 DPAPI 加密，只有同一用户在同一台电脑（或迁移了用户配置）上才能解密；更换 Windows 用户后需要重新初始化。
-
-> 注意：`config.json` 中包含本机路径，属于个人配置。仓库根目录的 `.gitignore` 已忽略 `config.json`、`eden-launcher.json`、`LocalAdmin.xml`、`*.sqlite*`、`*.pdb`、`*.pickle`、`*.ccp`、`release-dist/` 等文件；如果你改动了忽略规则，请务必在提交前运行 `git status` 检查。
-
-## 目录结构
-
-```text
-.
-├─ src/                    Eden 服务端与客户端协议等项目
-├─ launcher/
-│  ├─ EdenControl/         本地启动/停服/客户端控制
-│  ├─ EdenGM/              Windows 桌面启动器（WebView2）
-│  ├─ scripts/
-│  │  ├─ setup.ps1         初始化配置与管理员凭据
-│  │  └─ build-release.ps1 构建发布 zip
-│  └─ config.example.json
-├─ docs/                   文档（含上游说明）
-├─ tools/                  数据准备、开发客户端、格式化等脚本
-├─ tests/                  测试
-├─ licenses/               第三方许可全文
-├─ .github/workflows/release.yml
-├─ THIRD_PARTY_NOTICES.md
-└─ README.md
+```powershell
+.\launcher\scripts\build-release.ps1 -Version v1.2.0
+.\launcher\scripts\build-release.ps1 -Version v1.2.0 -FrameworkDependent
 ```
 
-## 发布与 GitHub Actions
+## 本机设置与备份
 
-仓库自带发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)：
+玩家包配置在根目录，源码配置在 `launcher\`。配置文件为 `config.json`，相对路径以配置文件所在目录为基准。请对照随附的 `config.example.json` 检查设置。
 
-- 手动触发（`workflow_dispatch`）：只构建并上传两个发布包作为 Actions Artifacts。
-- 推送 `v*` 标签（例如 `v1.0.0`）：构建自包含（`self-contained`）与依赖框架（`framework-dependent`）两个 Windows x64 发布包，并在 GitHub Releases 创建版本、上传 zip 与 `SHA256SUMS.txt`。
-- 本地构建示例：
-  ```powershell
-  pwsh .\launcher\scripts\build-release.ps1 -Version v1.0.0
-  pwsh .\launcher\scripts\build-release.ps1 -Version v1.0.0 -FrameworkDependent
-  ```
-  产物位于 `release-dist/`（已被忽略）。发布包不包含 PDB、游戏数据、配置文件、凭据或日志。
+| 字段 | 作用 |
+| --- | --- |
+| `clientRoot` | 已准备的独立副本根目录 |
+| `serverExe`、`serverWorkingDir` | 玩家包默认使用 `Server\Eden.Server.exe` 和 `Server`，源码方式由脚本探测 |
+| `dataDir`、`dotnetRoot` | 默认使用服务端工作目录内的 `data`。可指定独立 .NET 目录 |
+| `adminPort`、`gamePort`、`gatewayPort` | 默认分别为 26003、26000、26001 |
+| `adminUser`、`credentialFile` | 管理员身份与当前 Windows 用户的加密凭据文件 |
+| `pilotName`、`defaultCharacterName` | 本地登录标识 Pilot 或 Wing。默认新角色名为 Cantabile |
 
-发布前请确保你的 fork 没有绑定任何个人 token 或私有远端；贡献者与 Git 提交作者信息由你自行决定。推送到公开仓库前，请检查提交历史、配置与数据文件。
+管理页仅供本机使用。更换设备或 Windows 用户后请重新初始化凭据。不要分享个人配置、凭据、管理员密钥、数据库、日志、客户端副本或显示本机路径的截图。进行 GM 高风险操作前先安全停服并备份。
 
-## 安全与隐私
+## 致谢与许可
 
-- 管理后台与游戏服务默认仅监听 `127.0.0.1`。不要通过端口转发、反向代理或公网暴露本地服务；本地管理员具备完整 GM 权限。
-- 不要将 `config.json`、`LocalAdmin.xml`、`*.administrators.json`、`*.admin-keys/`、`*.sqlite*`、`*.log`、`test.txt` 等文件提交到 Git 或分享给他人。
-- 发布包与源码仓库不包含任何 EVE 客户端资产或游戏数据；准备客户端副本时请使用 `DevelopmentClient.ps1`，并把测试副本放在独立目录。
-- 定期备份 `world.sqlite` 与数据目录；GM/上帝模式修改可能破坏存档，操作前请先停止服务端并备份。
-
-## 已知限制
-
-- 仅支持与 Build 3662168 匹配的 Windows 客户端；其他版本会校验失败。
-- 发布包不包含 `catalog.sqlite` / `world.sqlite`，首次使用需要自行生成或复制已有数据。
-- 本项目主要面向单机/本地局域实验；远程多人、公网部署与安全加固不在当前发布包的支持范围内。
-- 中文词库依赖本地客户端的 `localization_fsd_zh` 数据（见 `docs/feature-notes.md`）；缺少中文数据的客户端会退回到英文/ID 显示。
-- 上帝模式功能仍在演进，页面与字段可能随上游或后续更新变化。
-
-## 文档与致谢
-
-- 上游项目：[Deep-Space-Simulations/Eden-Server](https://github.com/Deep-Space-Simulations/Eden-Server)
-- 上游文档：[`docs/README.md`](docs/README.md)、[`docs/architecture.md`](docs/architecture.md)、[`docs/feature-notes.md`](docs/feature-notes.md)
-- 第三方许可：[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)、[`licenses/`](licenses/)
-- 许可证：[`LICENSE`](LICENSE)（MIT）
-
----
+上游项目为 [Deep-Space-Simulations/Eden-Server](https://github.com/Deep-Space-Simulations/Eden-Server)。修改版遵循 [MIT 许可证](LICENSE)。详见[第三方声明](THIRD_PARTY_NOTICES.md)和[各依赖的许可全文](licenses/)。
 
 ### English summary
 
-NewEden-CN-Solo is a modified, Chinese-oriented distribution of Eden, a self-hosted EVE Online server emulator. It adds Chinese UI/localization names, a local GM console, and Windows launcher/packaging scripts. It does **not** include any EVE Online client files, game data, `catalog.sqlite`, `world.sqlite`, credentials, or personal configuration. You must supply your own legal EVE Online client (Windows build 3662168) and prepare the data directory yourself. The server binds to loopback by default; do not expose it to the internet. See `THIRD_PARTY_NOTICES.md` for third-party licenses and attribution to the upstream Eden project.
+NewEden-CN-Solo is a Chinese-oriented modification of Eden for local Windows play. It includes a GM console, a launcher and a server. Bring your own legally obtained Build 3662168 client and matching catalog. Keep the original game directory separate and back up your saves before upgrading. This project is unaffiliated with CCP hf.

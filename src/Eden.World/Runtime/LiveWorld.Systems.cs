@@ -261,6 +261,7 @@ internal sealed partial class LiveWorld
     private LiveSystemState Current => CurrentSystem is int system ? _systems.Get(system).State : _shared;
 
     private readonly Dictionary<int, HashSet<long>> _capsuleersBySystem = [];
+    private readonly Dictionary<long, int> _pendingCapsuleerRelease = [];
 
     internal int CapsuleerCountInSystem(int system) => _capsuleersBySystem.GetValueOrDefault(system)?.Count ?? 0;
 
@@ -273,6 +274,8 @@ internal sealed partial class LiveWorld
         {
             throw new InvalidOperationException("Moving a capsuleer requires persistence coordination.");
         }
+        // Re-admission cancels any eviction waiting for an older projection to commit.
+        _pendingCapsuleerRelease.Remove(pilot);
         if (previous is int old && old != system && _capsuleersBySystem.TryGetValue(old, out var prior))
         {
             prior.Remove(pilot);
@@ -300,15 +303,27 @@ internal sealed partial class LiveWorld
         {
             MilitiaPatrolPilots.Remove(pilot);
         }
+        if (HasCapsuleerState(pilot) || CapsuleerRoutines.HasPending(pilot))
+        {
+            _pendingCapsuleerRelease[pilot] = system;
+            return;
+        }
+        _pendingCapsuleerRelease.Remove(pilot);
         if (
-            !HasCapsuleerState(pilot)
-            && !CapsuleerRoutines.HasPending(pilot)
-            && _capsuleersBySystem.TryGetValue(system, out var members)
+            _capsuleersBySystem.TryGetValue(system, out var members)
             && members.Remove(pilot)
             && members.Count == 0
         )
         {
             _capsuleersBySystem.Remove(system);
+        }
+    }
+
+    internal void ReleaseProjectedCapsuleer(long pilot)
+    {
+        if (_pendingCapsuleerRelease.TryGetValue(pilot, out int system))
+        {
+            ReleaseCapsuleerDetails(pilot, system);
         }
     }
 

@@ -20,6 +20,7 @@ internal static class DeveloperCommands
             ["/getshipsetup"] = FittingTools,
             ["/giveskill"] = PilotRole.GameMasterHigh,
             ["/givestarterskills"] = PilotRole.GameMasterHigh,
+            ["/gm"] = WorldTools | PilotRole.GameMasterHigh,
             ["/heal"] = WorldTools,
             ["/load"] = CargoTools,
             ["/online"] = FittingTools,

@@ -57,17 +57,30 @@ internal sealed partial class CapsuleerScheduler
             limit = age < interval ? 2 : 1;
         }
         _nextBackgroundStartTicks = checked(elapsedTicks + CapsuleerJobQueue.WakeInterval.Ticks);
-        int count = 0;
-        for (; count < limit && _waitingBackground.Count > 0; count++)
+        // Batch lookups under one resident view without moving the queue on failed admission.
+        var batch = _waitingBackground.Take(limit).ToArray();
+        if (batch.Any(item => !_registrations.ContainsKey(item.Pilot)))
         {
-            var start = _waitingBackground.Min;
-            if (!_registrations.ContainsKey(start.Pilot))
+            WorldActionScope.Inspect(database, world =>
             {
-                WorldActionScope.Inspect(database, world => Register(world, [world.Set<SavedCapsuleerAgent>().Find(start.Pilot)!]));
+                var table = world.Set<SavedCapsuleerAgent>();
+                var entrants = batch.Where(item => !_registrations.ContainsKey(item.Pilot))
+                    .Select(item => table.Find(item.Pilot)).OfType<SavedCapsuleerAgent>().ToArray();
+                Register(world, entrants);
+            });
+        }
+        int count = 0;
+        foreach (var start in batch)
+        {
+            RemoveBackgroundStart(start.Pilot);
+            if (_suspended.Contains(start.Pilot) || !CanRunUnobserved(start.Pilot))
+            {
+                _membershipDirty = true;
+                continue;
             }
             StartPilot(start.Pilot, elapsedTicks);
             _running.Add(start.Pilot);
-            RemoveBackgroundStart(start.Pilot);
+            count++;
         }
         return count;
     }
@@ -95,7 +108,10 @@ internal sealed partial class CapsuleerScheduler
 
     private static bool SupportsBackground(CapsuleerCareer career) => career is CapsuleerCareer.Mining or CapsuleerCareer.Hauling;
 
-    private bool CanRunUnobserved(long pilot) => SupportsBackground(_registrations.GetValueOrDefault(pilot).Career);
+    private bool CanRunUnobserved(long pilot) =>
+        _locations.TryGetValue(pilot, out int system)
+        && _range.Contains(system)
+        && SupportsBackground(_registrations.GetValueOrDefault(pilot).Career);
 
     private CapsuleerMiner? MinerWorker(long pilot)
     {
@@ -236,6 +252,12 @@ internal sealed partial class CapsuleerScheduler
         ReleaseWorker(pilot);
         var registration = _registrations[pilot];
         _registrations.Remove(pilot);
+        _observations.Remove(pilot);
+        if (_paused.TryGetValue(pilot, out var pause)
+            && live.CapsuleerRoutines.Settled.TryGetValue(pilot, out long cutoff) && cutoff == pause.ElapsedTicks)
+        {
+            _paused.Remove(pilot);
+        }
         _newPilots.Remove(pilot);
         int system = _locations[pilot];
         _locations.Remove(pilot);

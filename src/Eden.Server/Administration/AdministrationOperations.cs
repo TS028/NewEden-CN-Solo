@@ -60,7 +60,9 @@ internal sealed partial class AdministrationOperations(
     Eden.Gameplay.Structures.IStructureGameMaster structureGm,
     Eden.Gameplay.Structures.IMoonExtractionGameMaster moonExtractionGm,
     ChineseCatalogNames chineseNames,
-    IRegionalConflictDiagnostics? regionalConflicts = null
+    IRegionalConflictDiagnostics? regionalConflicts = null,
+    Eden.Gameplay.Combat.ISandboxBattlefield? sandboxBattlefield = null,
+    Eden.Gameplay.Combat.IPilotCombatPresence? pilotPresence = null
 )
 {
     internal IReadOnlyDictionary<int, string> RegionNames => catalog.Regions;
@@ -111,6 +113,12 @@ internal sealed partial class AdministrationOperations(
     {
         await Authorize(user);
         return killboard.Read(filter);
+    }
+
+    internal async Task<(CapsuleerEcology Ecology, ServerPerformanceSnapshot Performance)> ReadEcology(ClaimsPrincipal user)
+    {
+        await Authorize(user);
+        return (capsuleers.ReadEcology(), performance.Read());
     }
 
     internal async Task<AdminPopulationSnapshot> Population(ClaimsPrincipal user)

@@ -1,0 +1,37 @@
+@using Eden.Gameplay.Combat
+
+<div class="card" style="margin:0;border-left:3px solid @(Side == SandboxTeam.Red ? "#d86868" : "#589be4");">
+    <strong>@(Side == SandboxTeam.Red ? "红队" : "蓝队") · @(Current.FocusId.HasValue ? "指定集火" : SandboxBattlefieldRules.PriorityLabel(Current.Priority))</strong>
+    <label>选敌策略
+        <select disabled="@Busy" @bind:get="Current.Priority" @bind:set="SetPriority">
+            @foreach (var priority in Enum.GetValues<SandboxPriority>())
+            {
+                <option value="@priority">@SandboxBattlefieldRules.PriorityLabel(priority)</option>
+            }
+        </select>
+    </label>
+    <label>指定集火
+        <select disabled="@Busy" @bind:get="Current.FocusId" @bind:set="SetFocus">
+            <option value="">按策略选敌</option>
+            @foreach (var target in Battle.Units.Where(u => u.Team != Side && u.Alive && !u.InWarp))
+            {
+                <option @key="target.Id" value="@target.Id">@target.Name · @(target.LightingCyno ? "诱导中" : BattlefieldPage.RoleLabel(target.Role, target.Tactic))</option>
+            }
+        </select>
+    </label>
+    @if (Current.FocusId.HasValue)
+    {
+        <button type="button" class="secondary" disabled="@Busy" @onclick="() => SetFocus(null)">解除集火</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SandboxBattlefieldSnapshot Battle { get; set; } = null!;
+    [Parameter, EditorRequired] public SandboxTeam Side { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<(long Match, SandboxTeam Team, SandboxOrder Order)> Command { get; set; }
+
+    private SandboxOrder Current => Side == SandboxTeam.Red ? Battle.RedOrder : Battle.BlueOrder;
+    private Task SetFocus(long? id) => Command.InvokeAsync((Battle.MatchId, Side, Current with { FocusId = id }));
+    private Task SetPriority(SandboxPriority priority) => Command.InvokeAsync((Battle.MatchId, Side, Current with { Priority = priority }));
+}

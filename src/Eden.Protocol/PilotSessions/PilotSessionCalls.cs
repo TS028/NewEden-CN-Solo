@@ -268,6 +268,9 @@ internal sealed class PilotSessionCalls(
             && method == "MachoBindObject"
             && call.IsBindingWithoutCall
             && (context.Pilot.Position is not null || context.Pilot.InStructure)
+            // A late empty bind can follow ClientIsReady. Replacing the same park leaves stale overview rows.
+            // Explicit UpdateStateRequest calls still take the normal flight command path.
+            && !context.Flight.HasAbyssalRoomScene
         )
         {
             if (handoff is not null)

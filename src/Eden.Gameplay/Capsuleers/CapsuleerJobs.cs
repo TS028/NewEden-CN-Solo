@@ -257,8 +257,31 @@ public sealed class CapsuleerJobQueue
         return new(completed, _jobs.Count, oldest, clock.GetElapsedTime(started) > ExecutionBudget) { SafetyChecks = checks };
     }
 
-    public CapsuleerQueueStatus Inspect(long throughTicks) =>
-        new(DueJobs(throughTicks).Count(), TryPeekDue(_queue, throughTicks, out var first) ? first.DueTicks : null);
+    private static readonly CapsuleerQueueStatus NoWorkDue = new(0, null);
+
+    public CapsuleerQueueStatus Inspect(long throughTicks)
+    {
+        if (!TryPeekDue(_queue, throughTicks, out var first))
+        {
+            return NoWorkDue;
+        }
+        // The set is ordered by effective deadlines, including transient checks and retries.
+        // A synchronized backlog can be counted without walking every pilot under the world owner.
+        if (_queue.Max.DueTicks <= throughTicks)
+        {
+            return new(_queue.Count, first.DueTicks);
+        }
+        int due = 0;
+        foreach (var entry in _queue)
+        {
+            if (entry.DueTicks > throughTicks)
+            {
+                break;
+            }
+            due++;
+        }
+        return new(due, first.DueTicks);
+    }
 
     public IEnumerable<CapsuleerJob> DueJobs(long throughTicks) => _queue.TakeWhile(j => j.DueTicks <= throughTicks).Select(j => j.Job);
 

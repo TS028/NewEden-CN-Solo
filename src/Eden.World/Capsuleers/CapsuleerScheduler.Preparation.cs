@@ -8,6 +8,7 @@ using Eden.Gameplay.Ships;
 using Eden.Infrastructure.Diagnostics;
 using Eden.World.Catalog;
 using Eden.World.Combat.Npcs;
+using Eden.World.Exploration;
 using Eden.World.Market;
 using Eden.World.Mining;
 using Eden.World.Runtime;
@@ -20,6 +21,7 @@ namespace Eden.World.Capsuleers;
 internal sealed partial class CapsuleerScheduler
 {
     private long _preparedTravelCatalog;
+    private long _preparedSignatureCatalog;
     private readonly ConcurrentDictionary<int, long> _preparedPopulationCatalog = [];
 
     internal long RoutineArrivals { get; private set; }
@@ -45,7 +47,8 @@ internal sealed partial class CapsuleerScheduler
         TrafficSnapshot? PvpSnapshot,
         CapsuleerIndustry.FactorySupplyPreparation? FactorySupplies,
         bool PrepareMercoxit,
-        bool PrepareMarketOffers
+        bool PrepareMarketOffers,
+        bool PrepareSignatures
     );
 
     internal PreparationInput? CapturePreparation(CancellationToken cancellationToken = default)
@@ -250,7 +253,13 @@ internal sealed partial class CapsuleerScheduler
             preparePvpFits ? database.Traffic : null,
             factorySupplies,
             mercoxit,
-            dockedWork && (world.Settings.Economy.StandardMarket || PilotMarketStore.UsesInstitutionalOffers(world))
+            dockedWork && (world.Settings.Economy.StandardMarket || PilotMarketStore.UsesInstitutionalOffers(world)),
+            job.Action == CapsuleerAction.Arrival
+                && work is { Retreating: false, Exploration: { Phase: ExplorationPhase.Scanning, ScanInFlight: false } }
+                && job.DueTicks < work.Exploration.EndsAt
+                && policy.Exploration
+                && world.Settings.NpcPopulation.Pirates
+                && !catalog.Definitions.RuntimePrepared
         );
     }
 
@@ -391,12 +400,28 @@ internal sealed partial class CapsuleerScheduler
         {
             using var phase = SessionPerformance.Phase("traffic.preparation");
             using CatalogDbContext catalog = new(database.CatalogPath);
+            if (input.PrepareSignatures && Volatile.Read(ref _preparedSignatureCatalog) != input.Catalog)
+            {
+                // Only immutable definitions may be prepared here. Site creation and probe state stay in the owned action.
+                using var signatures = SessionPerformance.Phase("traffic.prepareSignatureCatalog");
+                ExplorationCatalogPreparation.PrepareSignatures(catalog);
+                Volatile.Write(ref _preparedSignatureCatalog, input.Catalog);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             if (Volatile.Read(ref _preparedTravelCatalog) != input.Catalog)
             {
                 using var travelCatalog = SessionPerformance.Phase("traffic.prepareTravelCatalog");
                 catalog.Definitions.WarmGateBodies();
-                npcPopulation?.WarmCatalog(database);
-                Volatile.Write(ref _preparedTravelCatalog, input.Catalog);
+                try
+                {
+                    npcPopulation?.WarmCatalog(database);
+                    Volatile.Write(ref _preparedTravelCatalog, input.Catalog);
+                }
+                catch (InvalidDataException)
+                {
+                    // Missing optional NPC profiles must not defer unrelated station and fit reads to the world owner.
+                    // Leave the generation unmarked and let the authoritative NPC action validate its own inputs.
+                }
             }
             bool preparedTrade = input.Job.Action == CapsuleerAction.Trade && TryPreparedTrade(input, out journey);
             if (!preparedTrade)

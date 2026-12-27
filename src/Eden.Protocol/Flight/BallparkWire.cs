@@ -464,6 +464,15 @@ internal sealed record NpcSlimItem(NpcContact Npc) : SlimItem
             fields["corpID"] = null;
         }
         fields["charID"] = null;
+        // Category 6 clones use the native ship model without inventing an owner character.
+        // Keep the NPC standing thresholds below and provide the same optional fields as a vacant hull.
+        if (Npc.CategoryId == (int)InventoryCategory.Ship && Npc.Id >= SandboxBattlefieldRules.FirstSandboxNpcId)
+        {
+            fields["allianceID"] = null;
+            fields["warFactionID"] = null;
+            fields["dirtTime"] = 0L;
+            fields["cosmeticsItems"] = new List<object?>();
+        }
         if (Npc.Role is NpcRole.MilitiaHub or NpcRole.MilitiaObjective or NpcRole.MilitiaComplexDefender)
         {
             fields["warFactionID"] = Npc.FactionId;

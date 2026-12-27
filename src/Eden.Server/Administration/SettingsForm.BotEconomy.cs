@@ -435,4 +435,72 @@ public sealed partial class SettingsForm
         get => OrganizationRoutine.SovereigntyHubBidDays;
         set => OrganizationRoutine = OrganizationRoutine with { SovereigntyHubBidDays = value };
     }
+
+    internal CapsuleerHypernetPolicy Hypernet { get; set; } = new();
+
+    public bool BotHypernetEnabled
+    {
+        get => Hypernet.Enabled;
+        set => Hypernet = Hypernet with { Enabled = value };
+    }
+
+    public int BotHypernetTargetActiveOffers
+    {
+        get => Hypernet.TargetActiveOffers;
+        set => Hypernet = Hypernet with { TargetActiveOffers = value };
+    }
+
+    public int BotHypernetListingIntervalSeconds
+    {
+        get => Hypernet.ListingIntervalSeconds;
+        set => Hypernet = Hypernet with { ListingIntervalSeconds = value };
+    }
+
+    public int BotHypernetPurchaseIntervalSeconds
+    {
+        get => Hypernet.PurchaseIntervalSeconds;
+        set => Hypernet = Hypernet with { PurchaseIntervalSeconds = value };
+    }
+
+    public int BotHypernetMaximumTicketsPerPurchase
+    {
+        get => Hypernet.MaximumTicketsPerPurchase;
+        set => Hypernet = Hypernet with { MaximumTicketsPerPurchase = value };
+    }
+
+    public int BotHypernetMaximumAcceptedMarkupPercent
+    {
+        get => Hypernet.MaximumAcceptedMarkupPercent;
+        set => Hypernet = Hypernet with { MaximumAcceptedMarkupPercent = value };
+    }
+
+    public bool BotHypernetIncludeRareShips
+    {
+        get => Hypernet.IncludeRareShips;
+        set => Hypernet = Hypernet with { IncludeRareShips = value };
+    }
+
+    public bool BotHypernetIncludeCapitals
+    {
+        get => Hypernet.IncludeCapitals;
+        set => Hypernet = Hypernet with { IncludeCapitals = value };
+    }
+
+    public bool BotHypernetIncludeDeadspaceModules
+    {
+        get => Hypernet.IncludeDeadspaceModules;
+        set => Hypernet = Hypernet with { IncludeDeadspaceModules = value };
+    }
+
+    public bool BotHypernetIncludeOfficerModules
+    {
+        get => Hypernet.IncludeOfficerModules;
+        set => Hypernet = Hypernet with { IncludeOfficerModules = value };
+    }
+
+    public bool BotHypernetIncludeLowsecAndNullsecStations
+    {
+        get => Hypernet.IncludeLowsecAndNullsecStations;
+        set => Hypernet = Hypernet with { IncludeLowsecAndNullsecStations = value };
+    }
 }

@@ -3,6 +3,8 @@ using Eden.Data.Catalog;
 using Eden.Data.World.Inventory;
 using Eden.Data.World.Redemption;
 using Eden.Data.World.Skills;
+using Eden.Gameplay.Docking;
+using Eden.Gameplay.Flight;
 using Eden.Gameplay.Inventory;
 using Eden.Gameplay.Redemption;
 using Eden.Gameplay.Skills;
@@ -31,22 +33,22 @@ public sealed class DeveloperToolsTests
     [InlineData(
         PilotRole.Developer,
         "Available commands: ['copyship', 'create', 'createitem', 'extraction', 'fit', 'getpos', 'getshipsetup', 'giveskill', "
-            + "'givestarterskills', 'heal', 'load', 'online', 'removeskill', 'repairmodules', 'reportdesync', 'skillscopy', 'skyhook', "
-            + "'stop', 'structure', 'tr', 'unload', 'warptopoint']"
+            + "'givestarterskills', 'gm', 'heal', 'load', 'online', 'removeskill', 'repairmodules', 'reportdesync', 'skillscopy', "
+            + "'skyhook', 'stop', 'structure', 'tr', 'unload', 'warptopoint']"
     )]
     [InlineData(
         PilotRole.WorldMod,
         "Available commands: ['copyship', 'create', 'createitem', 'extraction', 'fit', 'getpos', 'getshipsetup', "
-            + "'heal', 'online', 'repairmodules', 'reportdesync', 'skyhook', 'stop', 'tr', 'unload', 'warptopoint']"
+            + "'gm', 'heal', 'online', 'repairmodules', 'reportdesync', 'skyhook', 'stop', 'tr', 'unload', 'warptopoint']"
     )]
     [InlineData(
         PilotRole.GameMasterHigh,
-        "Available commands: ['fit', 'getshipsetup', 'giveskill', 'givestarterskills', 'load', 'online', "
+        "Available commands: ['fit', 'getshipsetup', 'giveskill', 'givestarterskills', 'gm', 'load', 'online', "
             + "'removeskill', 'skillscopy', 'structure', 'unload']"
     )]
     [InlineData(
         PilotRole.GameMasterLow,
-        "Available commands: ['extraction', 'fit', 'getpos', 'getshipsetup', 'heal', 'load', 'online', "
+        "Available commands: ['extraction', 'fit', 'getpos', 'getshipsetup', 'gm', 'heal', 'load', 'online', "
             + "'repairmodules', 'reportdesync', 'skyhook', 'stop', 'tr', 'unload', 'warptopoint']"
     )]
     [InlineData(PilotRole.QualityAssurance, "Available commands: []")]
@@ -61,6 +63,104 @@ public sealed class DeveloperToolsTests
         Assert.Equal(reason, BlueMarshal.Text(values["reason"]));
         Assert.Equal(before, f.Saved());
         Assert.Empty(f.Redemption.Read(Account));
+    }
+
+    [Theory]
+    [InlineData(PilotRole.Developer, true, true, true, true)]
+    [InlineData(PilotRole.WorldMod, true, true, false, false)]
+    [InlineData(PilotRole.GameMasterHigh, false, false, true, true)]
+    [InlineData(PilotRole.GameMasterLow, true, false, true, false)]
+    public void GmGuideShowsOnlyPermittedDockedCommands(PilotRole roles, bool travel, bool copy, bool cargo, bool skills)
+    {
+        using Fixture f = new(roles);
+        var pilot = f.Client.Context.Pilot;
+        string before = f.Saved();
+        var items = f.Inventory.List(Pilot, pilot.DockedLocationId).Select(item => item.Id).Order().ToArray();
+        string message = ReadGuide(f, "/GM");
+        Assert.Contains($"星系 {pilot.SystemId} · 停靠 {pilot.DockedLocationId}", message, StringComparison.Ordinal);
+        Assert.Contains("/fit me", message, StringComparison.Ordinal);
+        Assert.Contains("/online me", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/getpos", message, StringComparison.Ordinal);
+        Assert.Equal(travel, message.Contains("/gm menu", StringComparison.Ordinal));
+        Assert.Equal(travel, message.Contains("/heal me", StringComparison.Ordinal));
+        Assert.Equal(travel, message.Contains("/tr me 60003760", StringComparison.Ordinal));
+        Assert.Equal(travel, message.Contains("TR me here!", StringComparison.Ordinal));
+        Assert.Equal(copy, message.Contains($"/copyship {pilot.ShipId} 1", StringComparison.Ordinal));
+        Assert.Equal(copy, message.Contains("/createitem", StringComparison.Ordinal));
+        Assert.Equal(copy, message.Contains("Type Browser", StringComparison.Ordinal));
+        Assert.Equal(cargo, message.Contains("/load me", StringComparison.Ordinal));
+        Assert.Equal(skills, message.Contains("/giveskill me", StringComparison.Ordinal));
+        Assert.Equal(items, f.Inventory.List(Pilot, pilot.DockedLocationId).Select(item => item.Id).Order().ToArray());
+        Assert.Equal(before, f.Saved());
+        Assert.Empty(f.Redemption.Read(Account));
+        Assert.Equal(pilot.LocationId, f.Client.Context.Pilot.LocationId);
+    }
+
+    [Fact]
+    public void GmGuideOmitsShipOnlyActionsInDockedCapsule()
+    {
+        using Fixture f = new();
+        var pilot = f.Client.Context.Pilot;
+        f.Client.Context.Flight.Relocate(pilot with { ShipGroupId = FleetDefinitions.CapsuleGroup }, []);
+        string message = ReadGuide(f, "/gm");
+        Assert.DoesNotContain("/copyship", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/fit me", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/online me", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/load me", message, StringComparison.Ordinal);
+        Assert.Contains("/createitem", message, StringComparison.Ordinal);
+        Assert.Contains("/tr me 60003760", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GmGuideEscapesShipNamesAndOmitsDockedActionsInSpace()
+    {
+        using Fixture f = new();
+        var pilot = f.Client.Context.Pilot;
+        var ship = pilot.Ship with { Name = "<b>舰船</b>&" };
+        f.Client.Context.Flight.Relocate(pilot with { Position = SpacePosition.Zero, Ship = ship }, []);
+        string message = ReadGuide(f, "/gm");
+        Assert.Contains($"星系 {pilot.SystemId} · 太空", message, StringComparison.Ordinal);
+        Assert.Contains("&lt;b&gt;舰船&lt;/b&gt;&amp;", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("<b>", message, StringComparison.Ordinal);
+        Assert.Contains("/getpos", message, StringComparison.Ordinal);
+        Assert.Contains("/heal me capac=1", message, StringComparison.Ordinal);
+        Assert.Contains("/tr me 60003760", message, StringComparison.Ordinal);
+        Assert.Contains("/load me", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/copyship", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/createitem", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Type Browser", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(PilotRole.Player, "/gm")]
+    [InlineData(PilotRole.QualityAssurance, "/gm")]
+    [InlineData(PilotRole.Developer, "/gm /heal me")]
+    [InlineData(PilotRole.Developer, "/gm 1")]
+    public void GmGuideRejectsUnauthorizedAndMalformedRequests(PilotRole roles, string command)
+    {
+        using Fixture f = new(roles);
+        Assert.IsType<PilotCallResult.Failure>(f.Client.Call("SlashCmd", [command], "slash"));
+        Assert.DoesNotContain(f.Client.Context.Notifications, notification => notification.Name == "OnRemoteMessage");
+    }
+
+    [Fact]
+    public void GmGuideRequiresPilotSelection()
+    {
+        using Fixture f = new();
+        using CourierServiceTests.Client unselected = new(f.Db, f.Clock, Account, PilotRole.Developer);
+        Assert.Equal(PilotCallResult.Unsupported, unselected.Call("SlashCmd", ["/gm"], "slash"));
+        Assert.Empty(unselected.Context.Notifications);
+    }
+
+    private static string ReadGuide(Fixture f, string command)
+    {
+        Assert.Same(PilotCallResult.None, f.Client.Call("SlashCmd", [command], "slash"));
+        var notification = Assert.Single(f.Client.Context.Notifications, n => n.Name == "OnRemoteMessage");
+        Assert.Null(notification.BroadcastCharacterId);
+        var arguments = Assert.IsType<object?[]>(BlueMarshal.Decode(BlueMarshal.Encode(notification.Arguments)));
+        Assert.Equal("CustomInfo", BlueRead.Text(arguments[0]));
+        var payload = Assert.IsType<Dictionary<string, object?>>(arguments[1]);
+        return BlueRead.Text(payload["info"]);
     }
 
     [Fact]

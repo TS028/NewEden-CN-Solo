@@ -1,0 +1,98 @@
+@using Eden.Gameplay.Combat
+
+<section class="card" style="margin:12px 0;">
+    <div class="toolbar" style="justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <h3 style="margin:0;">战场性能 · @Metrics.TotalTicks 轮</h3>
+        <button type="button" class="secondary" aria-expanded="@(ShowMap ? "true" : "false")"
+                @onclick="() => ShowMap = !ShowMap">@(ShowMap ? "收起俯视图" : "展开俯视图")</button>
+    </div>
+    @if (Metrics.Samples > 0)
+    {
+        <dl class="readings">
+            <div><dt>本轮 / 平均耗时</dt><dd>@($"{Metrics.LastMilliseconds:F3} / {Metrics.AverageMilliseconds:F3} ms")</dd></div>
+            <div><dt>P95 / 峰值耗时</dt><dd>@($"{Metrics.P95Milliseconds:F3} / {Metrics.PeakMilliseconds:F3} ms")</dd></div>
+            <div><dt>每轮平均内存分配</dt><dd>@($"{Metrics.AverageAllocatedBytes / 1024:F1} KiB")</dd></div>
+            <div><dt>服务器进程工作集</dt><dd>@($"{Environment.WorkingSet / 1048576.0:N0} MiB")</dd></div>
+            <div><dt>本轮开火 / 遥修次数</dt><dd>@Metrics.Volleys / @Metrics.Repairs</dd></div>
+        </dl>
+        <p class="muted">最近 @Metrics.Samples 轮，最多 @SandboxBattlefieldRules.PerformanceWindow 轮。P95 表示 95% 的推进在该时间内完成。耗时与分配只统计服务器战斗计算，客户端渲染和收发消息另计。</p>
+    }
+    else
+    {
+        <p class="muted">开战后每秒采样。暂停时保留最近读数，清场后重置。</p>
+    }
+    @if (ShowMap)
+    {
+        var ships = Battle.Units.Where(u => u.Alive && !u.InWarp).ToArray();
+        if (ships.Length == 0)
+        {
+            <p class="muted">当前没有已落地的存活舰船。</p>
+        }
+        else
+        {
+            var focus = ships.FirstOrDefault(u => u.Id == Follow);
+            double x = focus?.Position.X ?? (Follow == -1 ? Battle.Center.X : ships.Average(u => u.Position.X));
+            double y = focus?.Position.Y ?? (Follow == -1 ? Battle.Center.Y : ships.Average(u => u.Position.Y));
+            double halfHeight = Math.Max(10_000, ships.Max(u => Math.Max(Math.Abs(u.Position.X - x) / 2, Math.Abs(u.Position.Y - y))));
+            double scale = 144 / halfHeight;
+            <div class="toolbar" style="gap:10px;flex-wrap:wrap;">
+                <label>视角中心
+                    <select @bind="Follow">
+                        <option value="0">跟随交战中心</option>
+                        <option value="-1">固定部署中心</option>
+                        @foreach (var unit in ships)
+                        {
+                            <option @key="unit.Id" value="@unit.Id">@unit.Name</option>
+                        }
+                    </select>
+                </label>
+                <span class="muted">在场 @ships.Length 艘 · 每格 @($"{40 / scale / 1000:F1}") km</span>
+            </div>
+            <svg viewBox="-320 -160 640 320" role="img" aria-label="在场舰船平面投影"
+                 style="display:block;background:#091621;width:100%;max-height:390px;margin:10px auto;border-radius:6px;">
+                <defs>
+                    <pattern id="arena-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#233e51" stroke-width="1" />
+                    </pattern>
+                </defs>
+                <rect x="-320" y="-160" width="640" height="320" fill="url(#arena-grid)" />
+                <path d="M-320 0 H320 M0 -160 V160" stroke="#365364" stroke-dasharray="3 3" />
+                @foreach (var ship in ships)
+                {
+                    int dx = (int)Math.Round((ship.Position.X - x) * scale);
+                    int dy = (int)Math.Round((y - ship.Position.Y) * scale);
+                    bool red = ship.Team == SandboxTeam.Red;
+                    bool marked = ship.Id == Battle.RedOrder.FocusId || ship.Id == Battle.BlueOrder.FocusId;
+                    <g @key="ship.Id" transform="translate(@dx @dy)">
+                        <title>@ship.Name · @BattlefieldPage.RoleLabel(ship.Role, ship.Tactic)</title>
+                        @if (ship.LightingCyno || marked)
+                        {
+                            <circle r="10" fill="none" stroke="@(ship.LightingCyno ? "#69f5bf" : "#ffcb59")" stroke-width="1.6" />
+                        }
+                        <path d="@(red ? "M0 -6 5 4 -5 4 Z" : "M0 -6 6 0 0 6 -6 0 Z")"
+                              fill="@(red ? "#ff8787" : "#72bafb")" stroke="@(ship.Id == Follow ? "#fff" : "#091621")" />
+                    </g>
+                }
+            </svg>
+            <p class="muted">红三角为红队，蓝菱形为蓝队。金环标记集火，绿环标记诱导。只显示战场平面投影，切换视角不会移动角色或控制游戏镜头。</p>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SandboxBattlefieldSnapshot Battle { get; set; } = null!;
+    [Parameter] public bool InitiallyExpanded { get; set; }
+    private SandboxPerformance Metrics => Battle.Performance;
+    private bool ShowMap;
+    private long Follow;
+
+    protected override void OnInitialized() => ShowMap = InitiallyExpanded;
+
+    protected override void OnParametersSet()
+    {
+        if (Follow > 0 && !Battle.Units.Any(u => u.Id == Follow && u.Alive && !u.InWarp))
+        {
+            Follow = 0;
+        }
+    }
+}

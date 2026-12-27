@@ -94,13 +94,13 @@ internal sealed partial class PilotMarketStore
         }
         if (RegionalMarketStore.Enabled(world))
         {
-            SeedInstitutional(world, catalog, station);
+            SeedInstitutional(world, catalog, station, typeId);
             new RegionalMarketStore(activity).Advance(world, catalog, station.RegionId, station.Id, Now, typeId, includeDemand);
             return;
         }
         if (world.Set<SavedWorldEconomy>().Find(WorldEconomySettings.SingletonId) is { TestingMarket: false })
         {
-            SeedInstitutional(world, catalog, station);
+            SeedInstitutional(world, catalog, station, typeId);
             return;
         }
         SeedDevelopment(world, catalog, station, scopedDevelopmentSupply ? typeId : null);
@@ -205,7 +205,11 @@ internal sealed partial class PilotMarketStore
                 .Entity;
     }
 
-    private void Refresh(WorldAction world, IQueryable<NpcMarketOrder> orders, int? institutionalStation = null)
+    private void Refresh(
+        WorldAction world,
+        IQueryable<NpcMarketOrder> orders,
+        IEnumerable<EconomyNpcMarketOrder>? snapshots = null
+    )
     {
         if (world.Settings.Economy.StandardMarket)
         {
@@ -221,11 +225,10 @@ internal sealed partial class PilotMarketStore
             long institutionalCutoff = clock.GetUtcNow().AddDays(-MarketDefinitions.NpcOrderDays).UtcDateTime.ToFileTimeUtc();
             long issued = Now;
             IEnumerable<NpcMarketOrder> refreshed;
-            if (institutionalStation is int station && world is EconomyTransaction resident)
+            if (snapshots is not null)
             {
                 // Touch only the institutional rows whose stock or expiry needs updating.
-                var orderIds = resident
-                    .StationMarketOrders(station)
+                var orderIds = snapshots
                     .Where(order =>
                         order is { Kind: NpcMarketKind.Institutional, Issued: > 0 }
                         && (!order.Bid || order.TypeId == AbyssalLootRules.SurveyDatabase)
@@ -341,7 +344,7 @@ internal sealed partial class PilotMarketStore
         bool progressive = RegionalMarketStore.Enabled(world);
         if (progressive)
         {
-            SeedInstitutional(world, catalog, station);
+            SeedInstitutional(world, catalog, station, requested.Length == 1 ? requested[0] : null);
             new RegionalMarketStore(activity).AdvanceTypes(
                 world,
                 catalog,

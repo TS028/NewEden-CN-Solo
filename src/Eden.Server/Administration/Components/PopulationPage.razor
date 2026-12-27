@@ -26,7 +26,9 @@
             Trade-good shipments: @(snapshot.Policy.TradeGoodsFreight ? "On" : "Off") ·
             Data and relic exploration: @(snapshot.Policy.Exploration ? "On" : "Off")</p>
         <p>Prepare bots in unvisited systems: @(snapshot.Policy.PrepareUnvisitedSystems ? "On" : "Off") ·
-            Run bots without players: @(snapshot.Policy.RunWithoutPlayers ? "On" : "Off")</p>
+            Run bots without players: @(snapshot.Policy.RunWithoutPlayers && snapshot.Policy.SimulationRadiusJumps < 0 ? "On" : "Off")</p>
+        <p>AI 活动范围 · @(snapshot.Policy.SimulationRadiusJumps < 0 ? "全局模拟" : $"玩家周边 {snapshot.Policy.SimulationRadiusJumps} 跳")
+            · 暂停的 AI 保留原有人口名额。<a href="/ecology">查看实时分布</a></p>
         <p>Corporation formation and recruitment: @(snapshot.Policy.AutomaticRecruitment ? "On" : "Off") ·
             Form and grow alliances: @(snapshot.Policy.AutomaticAlliances ? "On" : "Off") ·
             Start new sovereignty claims: @(snapshot.Policy.NewSovereigntyClaims ? "On" : "Off")</p>

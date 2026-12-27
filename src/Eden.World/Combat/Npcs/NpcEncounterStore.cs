@@ -28,12 +28,19 @@ internal sealed class NpcEncounterStore(
     WorldDatabase database,
     INpcPopulationSeeder? population = null,
     NpcProfileCatalog? hullProfiles = null,
-    MilitiaHubStore? militiaHubs = null
+    MilitiaHubStore? militiaHubs = null,
+    ISandboxBattlefield? sandbox = null
 ) : INpcEncounters, INpcSimulation
 {
     public NpcSceneContacts ReadScene(int systemId, SpacePosition position, long now)
     {
-        return LiveWorld.Execute(database.Path, systemId, () => ReadSceneOwned(systemId, position, now), nameof(ReadScene));
+        var baseScene = LiveWorld.Execute(database.Path, systemId, () => ReadSceneOwned(systemId, position, now), nameof(ReadScene));
+        var extra = sandbox?.ReadContacts(systemId, position, now);
+        if (extra is not { Count: > 0 })
+        {
+            return baseScene;
+        }
+        return new(baseScene.Visible.Concat(extra).ToArray(), baseScene.Warping);
     }
 
     private NpcSceneContacts ReadSceneOwned(int systemId, SpacePosition position, long now)
@@ -367,5 +374,6 @@ internal sealed class NpcEncounterStore(
     }
 
     public bool WasDestroyed(long npcId) =>
-        WorldActionScope.Inspect(database, world => world.Set<WorldNpc>().Find(npcId)?.DestroyedAt is not null);
+        (sandbox?.WasDestroyed(npcId) ?? false)
+        || WorldActionScope.Inspect(database, world => world.Set<WorldNpc>().Find(npcId)?.DestroyedAt is not null);
 }

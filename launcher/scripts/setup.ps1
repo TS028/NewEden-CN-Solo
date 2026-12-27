@@ -102,6 +102,9 @@ function Assert-ClientRoot {
     if (-not (Test-Path -LiteralPath $resFiles -PathType Container)) {
         throw '客户端目录不完整：缺少 ResFiles 目录'
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $Path '.eden-client-ready') -PathType Leaf)) {
+        throw '请先按 README 运行 tools\DevelopmentClient.ps1 准备独立副本，再将副本目录作为 -ClientRoot。'
+    }
 }
 
 function Get-DefaultWorkingDir {

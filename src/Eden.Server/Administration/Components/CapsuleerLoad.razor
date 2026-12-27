@@ -1,0 +1,87 @@
+@using System.Collections.Immutable
+@using Eden.Gameplay.Capsuleers
+
+@if (!History.IsDefaultOrEmpty && History[^1] is { } latest)
+{
+    <section class="frame-performance" aria-labelledby="ai-load-title">
+        <h2 id="ai-load-title">AI scheduler</h2>
+        <dl class="card readings frame-readings">
+            <div><dt>Actions per second</dt><dd>@(latest.ActionsPerSecond?.ToString("N1") ?? "—")</dd></div>
+            <div><dt>Due jobs</dt><dd>@latest.Due</dd></div>
+            <div><dt>Oldest queue delay</dt><dd>@($"{latest.Delay.TotalMilliseconds:N1} ms")</dd></div>
+            <div><dt>Overruns since startup</dt><dd>@Runtime.BudgetOverruns</dd></div>
+            <div><dt>Worst excess over budget</dt><dd>@($"{Runtime.MaximumTurnOverrun.TotalMilliseconds:N1} ms")</dd></div>
+        </dl>
+        <figure class="card frame-chart">
+            <figcaption>
+                <h3>AI queue delay</h3>
+                <p class="muted">Sampled every two seconds while viewing this page. Gaps indicate missing samples.</p>
+            </figcaption>
+            <div class="frame-chart-plot" aria-hidden="true">
+                <div class="frame-chart-y"><span>@Scale ms</span><span>@(Scale / 2) ms</span><span>0 ms</span></div>
+                <div class="frame-chart-columns" style="@($"--columns: {History.Length}")">
+                    @foreach (var item in History)
+                    {
+                        @if (item is null)
+                        {
+                            <div></div>
+                        }
+                        else
+                        {
+                            <div class="frame-chart-bar" title="@($"{item.SampledAt:HH:mm:ss} UTC · {item.Delay.TotalMilliseconds:N1} ms")"
+                                 style="@Height(item)"></div>
+                        }
+                    }
+                </div>
+                <div class="frame-chart-x"><span>2 min ago</span><span>1 min ago</span><span>Latest</span></div>
+            </div>
+            <p class="muted"><span>Highest sampled delay</span> · @($"{Peak:N1} ms")</p>
+        </figure>
+        <h3>Recent scheduler events</h3>
+        <p class="muted"><span>Turn budget</span> · @CapsuleerJobQueue.ExecutionBudget.TotalMilliseconds ms</p>
+        @if (Events.Length == 0)
+        {
+            <p class="muted">No overruns or failures recorded in sampled intervals.</p>
+        }
+        else
+        {
+            <table>
+                <thead><tr><th>UTC</th><th>New overruns</th><th>New failures</th><th>Due jobs</th></tr></thead>
+                <tbody>
+                    @foreach (var item in Events)
+                    {
+                        <tr>
+                            <td>@item.SampledAt.ToString("HH:mm:ss")</td>
+                            <td>@(item.NewOverruns?.ToString() ?? "—")</td>
+                            <td>@(item.NewFailures?.ToString() ?? "—")</td>
+                            <td>@item.Due</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public CapsuleerRuntimeSummary Runtime { get; set; } = null!;
+    [Parameter, EditorRequired] public ImmutableArray<CapsuleerLoadSample?> History { get; set; }
+
+    private double Peak { get; set; }
+    private double Scale { get; set; }
+    private CapsuleerLoadSample[] Events { get; set; } = [];
+
+    protected override void OnParametersSet()
+    {
+        if (History.IsDefaultOrEmpty)
+        {
+            return;
+        }
+        Peak = History.Max(item => item?.Delay.TotalMilliseconds ?? 0);
+        Scale = Math.Max(2, Math.Ceiling(Peak / 2) * 2);
+        Events = History.OfType<CapsuleerLoadSample>().Reverse().Where(x => x.NewOverruns > 0 || x.NewFailures > 0).Take(5).ToArray();
+    }
+
+    private string Height(CapsuleerLoadSample item) =>
+        FormattableString.Invariant($"height: {item.Delay.TotalMilliseconds / Scale * 100:0.###}%");
+}

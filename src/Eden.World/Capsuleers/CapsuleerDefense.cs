@@ -34,7 +34,10 @@ internal sealed record CapsuleerDefenseResult(
     bool NewThreat,
     bool ResumeNavigation = false,
     bool? WarpBlocked = null
-);
+)
+{
+    internal long AttackerShipId { get; init; }
+}
 
 [Injectable(InjectionType.Singleton)]
 internal sealed partial class CapsuleerDefense(
@@ -389,7 +392,19 @@ internal sealed partial class CapsuleerDefense(
                     && gang.Members.Any(member => member.ShipId == effect.SourceShipId && member.Status == RoamingGangMemberStatus.Active)
                 );
         bool offensive = CapsuleerDefenseRules.Offensive(combatShip, retreat, blocked);
-        long attackedAt = candidates.Select(attacker => attacker.AttackedAt).DefaultIfEmpty(0).Max();
+        // A proactive target is not evidence that this pilot was attacked by that target.
+        long attackedAt = state.LastAttackAt;
+        long attackerShipId = 0;
+        long lastPilotAttack = state.LastAttackAt;
+        foreach (var candidate in candidates)
+        {
+            attackedAt = Math.Max(attackedAt, candidate.AttackedAt);
+            if (!candidate.Npc && candidate.AttackedAt > lastPilotAttack)
+            {
+                lastPilotAttack = candidate.AttackedAt;
+                attackerShipId = candidate.ShipId;
+            }
+        }
         bool newThreat = attackedAt > state.LastAttackAt;
         state = state with { TargetId = target.ShipId, LastAttackAt = Math.Max(state.LastAttackAt, attackedAt), Retreating = retreat };
         var moduleTargets = SupportTargets(pilot, profile, state, target, live, gang, now, stamp, retreat, militiaPatrol);
@@ -744,7 +759,10 @@ internal sealed partial class CapsuleerDefense(
             retreat,
             newThreat,
             WarpBlocked: attributes.GetValueOrDefault(DogmaAttributeId.WarpScrambleStatus) > 0
-        );
+        )
+        {
+            AttackerShipId = attackerShipId,
+        };
     }
 
     internal CapsuleerDefenseProfile Profile(long pilot)

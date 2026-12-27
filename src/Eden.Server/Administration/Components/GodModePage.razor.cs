@@ -31,7 +31,6 @@ public partial class GodModePage
 
     // Skills & SP
     private long CustomSp = 5_000_000;
-    private bool ConfirmAllSkills5;
     private string SkillQuery = "";
     private int TargetSkillLevel = 5;
     private IReadOnlyList<GodModeItemResult> SkillResults = [];
@@ -63,15 +62,24 @@ public partial class GodModePage
 
     private static readonly string[] s_attrGroupOrder =
     [
-        "装配与槽位", "护盾", "装甲", "结构", "电容",
-        "航行与跃迁", "锁定与感应", "武器与导弹", "电子战与辅助",
-        "无人机与舰载机", "货舱与采矿", "船体加成", "过载与热能", "其他",
+        "装配与槽位",
+        "护盾",
+        "装甲",
+        "结构",
+        "电容",
+        "航行与跃迁",
+        "锁定与感应",
+        "武器与导弹",
+        "电子战与辅助",
+        "无人机与舰载机",
+        "货舱与采矿",
+        "船体加成",
+        "过载与热能",
+        "其他",
     ];
 
     private IReadOnlyList<GodModeAttributeRow> BaseVisibleAttrRows =>
-        CustomAttributeRows
-            .Where(r => ShowAdvancedAttrs || r.IsRecommended || DraftOverrides.ContainsKey(r.AttributeId))
-            .ToArray();
+        CustomAttributeRows.Where(r => ShowAdvancedAttrs || r.IsRecommended || DraftOverrides.ContainsKey(r.AttributeId)).ToArray();
 
     private IReadOnlyList<(string Group, int Count)> AvailableAttrGroups =>
         BaseVisibleAttrRows
@@ -121,8 +129,7 @@ public partial class GodModePage
         }
     }
 
-    private static string FormatResistancePercent(double resonance) =>
-        $"{Math.Clamp((1.0 - resonance) * 100.0, -999, 100):0.#}%";
+    private static string FormatResistancePercent(double resonance) => $"{Math.Clamp((1.0 - resonance) * 100.0, -999, 100):0.#}%";
 
     // Phase 2B: Supercapital & special ship unlocks
     private bool SupercapitalUnlocked;
@@ -136,73 +143,22 @@ public partial class GodModePage
 
     private async Task<ClaimsPrincipal> User() => (await Authentication.GetAuthenticationStateAsync()).User;
 
-    protected override async Task OnInitializedAsync()
-    {
-        await Run(async user =>
-        {
-            Pilots = await Operations.GodModePilots(user);
-            if (Pilots.Count > 0)
-            {
-                SelectedPilotId = Pilots[0].PilotId;
-            }
-            MetaGroups = await Operations.GodModeMetaGroups(user);
-            MarketBrowse = await Operations.GodModeMarketChildren(user, null, IncludeUnpublished);
-            LocationResults = await Operations.SearchGodModeLocations(user, LocationQuery);
-            SupercapitalUnlocked = await Operations.GetGodModeSupercapitalUnlock(user);
-            JitaMarketStatus = await Operations.GetGodModeJitaMarketStatus(user);
-            if (JitaMarketStatus.DefaultInstitutionalStock > 0)
-            {
-                JitaStockQuantity = JitaMarketStatus.DefaultInstitutionalStock;
-            }
-            if (SelectedPilotId > 0)
-            {
-                await LoadPhase2AState(user, inspectActiveShip: true);
-            }
-            return null;
-        });
-    }
-
-    private Task OnPilotChanged() =>
-        Run(async user =>
-        {
-            ConfirmAllSkills5 = false;
-            Message = null;
-            CustomInspect = null;
-            CustomAttributeRows = [];
-            DraftOverrides = [];
-            CustomNameInput = "";
-            ExtraAttrResults = [];
-            SupercapitalUnlocked = await Operations.GetGodModeSupercapitalUnlock(user);
-            JitaMarketStatus = await Operations.GetGodModeJitaMarketStatus(user);
-            if (JitaMarketStatus.DefaultInstitutionalStock > 0)
-            {
-                JitaStockQuantity = JitaMarketStatus.DefaultInstitutionalStock;
-            }
-            if (SelectedPilotId > 0)
-            {
-                await LoadPhase2AState(user, inspectActiveShip: true);
-            }
-            return null;
-        });
-
     private async Task Run(Func<ClaimsPrincipal, Task<string?>> action)
     {
-        if (Busy)
+        if (Busy || Pending is not null)
         {
             return;
         }
         Busy = true;
         Error = null;
+        Message = null;
         try
         {
             var user = await User();
-            var result = await action(user);
-            if (result is not null)
-            {
-                Message = result;
-            }
+            Message = await action(user);
         }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or UnauthorizedAccessException or OverflowException)
+        catch (Exception ex)
+            when (ex is InvalidDataException or InvalidOperationException or UnauthorizedAccessException or OverflowException)
         {
             Error = ex.Message;
             Message = null;
@@ -212,30 +168,6 @@ public partial class GodModePage
             Busy = false;
         }
     }
-
-    private Task RefreshPilots() =>
-        Run(async user =>
-        {
-            bool wasLoaded = Operations.ChineseNamesLoaded;
-            Operations.RetryChineseCatalogIfNeeded();
-            Pilots = await Operations.GodModePilots(user);
-            if (Pilots.Count > 0 && Pilots.All(p => p.PilotId != SelectedPilotId))
-            {
-                SelectedPilotId = Pilots[0].PilotId;
-            }
-            SupercapitalUnlocked = await Operations.GetGodModeSupercapitalUnlock(user);
-            JitaMarketStatus = await Operations.GetGodModeJitaMarketStatus(user);
-            if (!wasLoaded && Operations.ChineseNamesLoaded)
-            {
-                MetaGroups = await Operations.GodModeMetaGroups(user);
-                MarketBrowse = await Operations.GodModeMarketChildren(user, SelectedMarketGroupId, IncludeUnpublished);
-                if (BrowseMode != "market")
-                {
-                    GroupOptions = await Operations.GodModeCategoryGroups(user, ItemCategory, IncludeUnpublished);
-                }
-            }
-            return null;
-        });
 
     private Task SwitchBrowseMode(string mode) =>
         Run(async user =>
@@ -267,9 +199,10 @@ public partial class GodModePage
         {
             SelectedMarketGroupId = groupId;
             MarketBrowse = await Operations.GodModeMarketChildren(user, groupId, IncludeUnpublished);
-            ItemPage = groupId is not null || !string.IsNullOrWhiteSpace(ItemQuery) || SelectedMetaGroupId > 0
-                ? await FetchItemPage(user, 0)
-                : null;
+            ItemPage =
+                groupId is not null || !string.IsNullOrWhiteSpace(ItemQuery) || SelectedMetaGroupId > 0
+                    ? await FetchItemPage(user, 0)
+                    : null;
             return null;
         });
 
@@ -347,10 +280,10 @@ public partial class GodModePage
             page
         );
 
-    private Task GrantItem(int typeId, string destination) =>
+    private Task GrantItem(int typeId, int quantity, string destination) =>
         Run(async user =>
         {
-            string msg = await Operations.GrantGodModeItem(user, SelectedPilotId, typeId, ItemQuantity, destination);
+            string msg = await Operations.GrantGodModeItem(user, SelectedPilotId, typeId, quantity, destination);
             Pilots = await Operations.GodModePilots(user);
             return msg;
         });
@@ -375,7 +308,6 @@ public partial class GodModePage
     private Task ManageSkills(string mode, int? skillTypeId, int level) =>
         Run(async user =>
         {
-            ConfirmAllSkills5 = false;
             string msg = await Operations.ManageGodModeSkills(user, SelectedPilotId, mode, skillTypeId, level);
             Pilots = await Operations.GodModePilots(user);
             return msg;
@@ -433,88 +365,100 @@ public partial class GodModePage
             return msg;
         });
 
-    private async Task LoadPhase2AState(ClaimsPrincipal user, bool inspectActiveShip)
+    private async Task LoadEditor(ClaimsPrincipal user, long shipId, string tab)
     {
-        CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-        if (CustomTargets.Ships.Count > 0 && CustomTargets.Ships.All(s => s.ShipId != CustomSelectedShipId))
+        var targets = await Operations.GodModeCustomTargets(user, SelectedPilotId, shipId > 0 ? shipId : null);
+        if (targets.Ships.All(ship => ship.ShipId != shipId))
         {
-            CustomSelectedShipId = CustomTargets.Ships[0].ShipId;
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId);
+            shipId = targets.Ships.FirstOrDefault(ship => ship.IsActive)?.ShipId ?? targets.Ships.FirstOrDefault()?.ShipId ?? 0;
         }
-        if (inspectActiveShip && CustomSelectedShipId > 0 && CustomTargetTab == "ship")
-        {
-            await LoadInspect(user, "ship", CustomSelectedShipId);
-        }
-        Structures = await Operations.GodModeStructures(user, SelectedPilotId);
+        var inspect =
+            tab == "ship" && shipId > 0 ? await Operations.InspectGodModeCustomTarget(user, SelectedPilotId, "ship", shipId) : null;
+        // Commit one consistent selection only after both reads succeed.
+        CustomTargets = targets;
+        CustomSelectedShipId = shipId;
+        CustomTargetTab = tab;
+        ClearEditor(inspect);
     }
 
-    private async Task LoadInspect(ClaimsPrincipal user, string kind, long targetId)
+    private async Task LoadInspect(ClaimsPrincipal user, string kind, long targetId) =>
+        ClearEditor(await Operations.InspectGodModeCustomTarget(user, SelectedPilotId, kind, targetId));
+
+    private void ClearEditor(GodModeCustomInspect? inspect = null)
     {
-        CustomInspect = await Operations.InspectGodModeCustomTarget(user, SelectedPilotId, kind, targetId);
-        CustomAttributeRows = CustomInspect.Attributes.ToList();
-        DraftOverrides = CustomInspect.Attributes
-            .Where(r => r.CustomValue.HasValue)
-            .ToDictionary(r => r.AttributeId, r => r.CustomValue!.Value);
-        CustomNameInput = CustomInspect.CustomName ?? "";
+        CustomInspect = inspect;
+        CustomAttributeRows = inspect?.Attributes.ToList() ?? [];
+        SavedOverrides = CustomAttributeRows.Where(r => r.CustomValue.HasValue).ToDictionary(r => r.AttributeId, r => r.CustomValue!.Value);
+        DraftOverrides = new(SavedOverrides);
+        CustomNameInput = inspect?.CustomName ?? "";
+        ExtraAttrResults = [];
+        AttrSearchQuery = "";
         SelectedAttrGroup = "ALL";
         AttrFilterText = "";
     }
 
-    private Task RefreshCustomTargets() =>
-        Run(async user =>
+    private void DiscardDraft()
+    {
+        if (Busy || Pending is not null)
         {
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-            if (CustomTargets.Ships.Count > 0 && CustomTargets.Ships.All(s => s.ShipId != CustomSelectedShipId))
-            {
-                CustomSelectedShipId = CustomTargets.Ships[0].ShipId;
-                CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId);
-            }
-            return null;
-        });
+            return;
+        }
+        ClearEditor(CustomInspect);
+        Message = "已放弃草稿，保留上次保存的属性和名称。";
+        Error = null;
+    }
 
-    private Task OnCustomShipChanged() =>
-        Run(async user =>
-        {
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId);
-            if (CustomTargetTab == "ship" && CustomSelectedShipId > 0)
-            {
-                await LoadInspect(user, "ship", CustomSelectedShipId);
-            }
-            else
-            {
-                CustomInspect = null;
-                CustomAttributeRows = [];
-                DraftOverrides = [];
-            }
-            return null;
-        });
+    private Task RefreshCustomTargets() => ChangeEditor(CustomSelectedShipId, CustomTargetTab, refresh: true);
 
-    private Task SwitchCustomTab(string tab) =>
-        Run(async user =>
+    private Task OnCustomShipChanged(long shipId) =>
+        CustomTargets.Ships.Any(ship => ship.ShipId == shipId) ? ChangeEditor(shipId, CustomTargetTab) : Task.CompletedTask;
+
+    private Task SwitchCustomTab(string tab) => ChangeEditor(CustomSelectedShipId, tab);
+
+    private Task ChangeEditor(long shipId, string tab, bool refresh = false)
+    {
+        if (!refresh && shipId == CustomSelectedShipId && tab == CustomTargetTab)
         {
-            CustomTargetTab = tab;
-            if (tab == "ship" && CustomSelectedShipId > 0)
-            {
-                await LoadInspect(user, "ship", CustomSelectedShipId);
-            }
-            return null;
-        });
+            return Task.CompletedTask;
+        }
+        return BeforeSwitch(
+            () =>
+                Run(async user =>
+                {
+                    await LoadEditor(user, shipId, tab);
+                    return refresh ? "已刷新资产。" : null;
+                }),
+            refresh ? "放弃并刷新" : "放弃并切换"
+        );
+    }
 
     private Task InspectCustomTarget(string kind, long targetId) =>
-        Run(async user =>
-        {
-            await LoadInspect(user, kind, targetId);
-            return null;
-        });
+        CustomInspect?.TargetKind == kind && CustomInspect.TargetId == targetId
+            ? Task.CompletedTask
+            : BeforeSwitch(() =>
+                Run(async user =>
+                {
+                    await LoadInspect(user, kind, targetId);
+                    return null;
+                })
+            );
 
     private Task UnpackAndInspect(long itemId) =>
-        Run(async user =>
-        {
-            long singleId = await Operations.UnpackGodModeItemForCustom(user, SelectedPilotId, itemId);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-            await LoadInspect(user, "item", singleId);
-            return $"已拆出单件装备 #{singleId}，现在可直接编辑属性并保存。";
-        });
+        BeforeSwitch(
+            () =>
+                Run(async user =>
+                {
+                    long singleId = await Operations.UnpackGodModeItemForCustom(user, SelectedPilotId, itemId);
+                    CustomTargets = await Operations.GodModeCustomTargets(
+                        user,
+                        SelectedPilotId,
+                        CustomSelectedShipId > 0 ? CustomSelectedShipId : null
+                    );
+                    await LoadInspect(user, "item", singleId);
+                    return $"已拆出单件装备 #{singleId}，现在可直接编辑属性并保存。";
+                }),
+            "放弃并拆出"
+        );
 
     private Task OnAttrSearchKeyUp(KeyboardEventArgs e) => e.Key == "Enter" ? SearchExtraAttributes() : Task.CompletedTask;
 
@@ -537,17 +481,21 @@ public partial class GodModePage
             return null;
         });
 
-    private double GetDraftValue(GodModeAttributeRow row) =>
-        DraftOverrides.TryGetValue(row.AttributeId, out double v) ? v : row.BaseValue;
+    private double GetDraftValue(GodModeAttributeRow row) => DraftOverrides.TryGetValue(row.AttributeId, out double v) ? v : row.BaseValue;
 
-    private static string FormatAttrVal(double value) =>
-        value.ToString("0.######", CultureInfo.InvariantCulture);
+    private static string FormatAttrVal(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private void OnAttrInputChanged(GodModeAttributeRow row, string? raw)
     {
+        Message = null;
         if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double val) && double.IsFinite(val))
         {
             DraftOverrides[row.AttributeId] = val;
+            Error = null;
+        }
+        else
+        {
+            Error = $"属性 #{row.AttributeId} 需要有效数字，已保留编辑前的值。";
         }
     }
 
@@ -581,7 +529,11 @@ public partial class GodModePage
                 new(DraftOverrides)
             );
             Pilots = await Operations.GodModePilots(user);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
+            CustomTargets = await Operations.GodModeCustomTargets(
+                user,
+                SelectedPilotId,
+                CustomSelectedShipId > 0 ? CustomSelectedShipId : null
+            );
             await LoadInspect(user, ci.TargetKind, ci.TargetId);
             return msg;
         });
@@ -595,26 +547,18 @@ public partial class GodModePage
             }
             string msg = await Operations.ResetGodModeCustomOverride(user, SelectedPilotId, ci.TargetKind, ci.TargetId);
             Pilots = await Operations.GodModePilots(user);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
+            CustomTargets = await Operations.GodModeCustomTargets(
+                user,
+                SelectedPilotId,
+                CustomSelectedShipId > 0 ? CustomSelectedShipId : null
+            );
             await LoadInspect(user, ci.TargetKind, ci.TargetId);
             return msg;
         });
 
-    private Task CopyActiveShip() =>
-        Run(async user =>
-        {
-            string msg = await Operations.CopyGodModeActiveShip(user, SelectedPilotId);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-            return msg;
-        });
+    private Task CopyActiveShip() => Run(async user => await Operations.CopyGodModeActiveShip(user, SelectedPilotId));
 
-    private Task ForceOnlineActiveShip() =>
-        Run(async user =>
-        {
-            string msg = await Operations.OnlineGodModeActiveShip(user, SelectedPilotId);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-            return msg;
-        });
+    private Task ForceOnlineActiveShip() => Run(async user => await Operations.OnlineGodModeActiveShip(user, SelectedPilotId));
 
     private Task RefreshStructures() =>
         Run(async user =>
@@ -648,19 +592,15 @@ public partial class GodModePage
         });
 
     private Task SpawnSpecialShip(int typeId) =>
-        Run(async user =>
-        {
-            string msg = await Operations.SpawnAndAssembleSpecialShip(user, SelectedPilotId, typeId, boardIfOffline: false);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, CustomSelectedShipId > 0 ? CustomSelectedShipId : null);
-            return msg;
-        });
+        Run(async user => await Operations.SpawnAndAssembleSpecialShip(user, SelectedPilotId, typeId, boardIfOffline: false));
 
     private Task EmergencySwitchSafeShip() =>
         Run(async user =>
         {
             string msg = await Operations.EmergencySwitchToSafeShip(user, SelectedPilotId);
             Pilots = await Operations.GodModePilots(user);
-            CustomTargets = await Operations.GodModeCustomTargets(user, SelectedPilotId, null);
+            CustomSelectedShipId = 0;
+            CustomTargetTab = "ship";
             return msg;
         });
 
@@ -680,16 +620,10 @@ public partial class GodModePage
             return null;
         });
 
-    private Task StockJitaMarket() =>
+    private Task StockJitaMarket(string priceMode, decimal price, int quantity, bool overwrite) =>
         Run(async user =>
         {
-            string msg = await Operations.StockJitaFourFourMarket(
-                user,
-                JitaPriceMode,
-                JitaPriceIsk,
-                JitaStockQuantity,
-                JitaOverwriteExisting
-            );
+            string msg = await Operations.StockJitaFourFourMarket(user, priceMode, price, quantity, overwrite);
             JitaMarketStatus = await Operations.GetGodModeJitaMarketStatus(user);
             return msg;
         });

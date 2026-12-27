@@ -1,0 +1,132 @@
+@using Eden.Gameplay.Combat
+
+@{
+    var fleet = Battle.Units;
+    var names = fleet.ToDictionary(u => u.Id, u => u.Name);
+    var rows = VisibleUnits().ToArray();
+    var events = KeyEvents ? Battle.Highlights : Battle.Logs;
+}
+<h3>交战统计</h3>
+<dl class="readings">
+    @foreach (var side in new[] { SandboxTeam.Red, SandboxTeam.Blue })
+    {
+        var members = fleet.Where(u => u.Team == side).ToArray();
+        var first = members.Where(u => u.DestroyedAt.HasValue).MinBy(u => u.DestroyedAt);
+        <div>
+            <dt>@(side == SandboxTeam.Red ? "红队" : "蓝队") · 维修 / 被控</dt>
+            <dd>@members.Sum(u => u.TotalRepaired).ToString("N0") HP / @members.Sum(u => u.ControlledSeconds).ToString("0.#") 秒</dd>
+            <dt>首损</dt>
+            <dd>@(first is null ? "暂无" : $"{Time(first.DestroyedAt!.Value)} · {first.Name}")</dd>
+        </div>
+    }
+</dl>
+<div class="toolbar" style="flex-wrap:wrap;gap:10px;margin-top:12px;">
+    <label>阵营
+        <select @bind="Side">
+            <option value="">双方</option>
+            <option value="Red">红队</option>
+            <option value="Blue">蓝队</option>
+        </select>
+    </label>
+    <label>角色
+        <select @bind="Role">
+            <option value="">全部角色</option>
+            @foreach (var role in Enum.GetValues<SandboxRole>())
+            {
+                <option value="@role">@BattlefieldPage.RoleLabel(role)</option>
+            }
+        </select>
+    </label>
+    <label>排序
+        <select @bind="Sort">
+            <option value="fleet">编队顺序</option>
+            <option value="damage">伤害最高</option>
+            <option value="taken">承伤最高</option>
+            <option value="repairs">维修最多</option>
+            <option value="received">受修最多</option>
+            <option value="kills">击杀最多</option>
+            <option value="control">控制最久</option>
+            <option value="controlled">被控最久</option>
+        </select>
+    </label>
+    <label><input type="checkbox" @bind="Survivors" /> 仅存活</label>
+    <span class="badge">@rows.Length / @fleet.Count 艘</span>
+</div>
+<div class="scroll" style="max-height:360px;margin:12px 0;">
+    <table style="white-space:nowrap;">
+        <thead>
+            <tr>
+                <th>舰船</th><th>角色</th><th>状态</th><th>盾 / 甲 / 结</th><th>输出伤害</th><th>承伤</th>
+                <th>总维修量</th><th>受修</th><th>击杀</th><th>控制 / 被控（秒）</th><th>攻击或维修目标</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var u in rows)
+            {
+                <tr @key="u.Id">
+                    <td style="color:@(u.Team == SandboxTeam.Red ? "#ff9c9c" : "#94cbff")">@u.Name</td>
+                    <td>@BattlefieldPage.RoleLabel(u.Role, u.Tactic)</td>
+                    <td>@Status(u)</td>
+                    <td>@($"{u.ShieldPercent:F0}% / {u.ArmorPercent:F0}% / {u.StructurePercent:F0}%")</td>
+                    <td>@u.DamageDealt.ToString("N0")</td><td>@u.DamageTaken.ToString("N0")</td>
+                    <td>@u.TotalRepaired.ToString("N0")</td><td>@u.RepairReceived.ToString("N0")</td>
+                    <td>@u.Kills</td><td>@($"{u.ControlSeconds:0.#} / {u.ControlledSeconds:0.#}")</td>
+                    <td>@(u.Alive && u.TargetId is long id ? names.GetValueOrDefault(id, "—") : "—")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (rows.Length == 0)
+    {
+        <p class="muted">没有符合筛选条件的舰船。</p>
+    }
+</div>
+<p class="muted">反跳只标记跃迁受限，网子降低 60% 航速。单舰同时受多重控制只计一次，队伍按每艘舰的被控时间求和。</p>
+<div class="toolbar" style="flex-wrap:wrap;gap:10px;">
+    <h3>战况日志</h3>
+    <label><input type="checkbox" @bind="KeyEvents" /> 只看关键事件</label>
+    <span class="muted">最新在前 · 最多保留 80 条</span>
+</div>
+<ul style="list-style:none;padding:0;margin:0;max-height:220px;overflow-y:auto;font-size:13px;">
+    @foreach (var log in events)
+    {
+        <li style="margin-bottom:4px;"><span class="muted">[@log.ElapsedText]</span> @log.Message</li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public SandboxBattlefieldSnapshot Battle { get; set; } = null!;
+    private SandboxTeam? Side;
+    private SandboxRole? Role;
+    private string Sort = "fleet";
+    private bool Survivors;
+    private bool KeyEvents = true;
+
+    private IEnumerable<SandboxUnitSnapshot> VisibleUnits()
+    {
+        var units = Battle.Units.Where(u => (!Survivors || u.Alive) && (Side is null || u.Team == Side) && (Role is null || u.Role == Role));
+        return Sort switch
+        {
+            "damage" => units.OrderByDescending(u => u.DamageDealt),
+            "taken" => units.OrderByDescending(u => u.DamageTaken),
+            "repairs" => units.OrderByDescending(u => u.TotalRepaired),
+            "received" => units.OrderByDescending(u => u.RepairReceived),
+            "kills" => units.OrderByDescending(u => u.Kills),
+            "control" => units.OrderByDescending(u => u.ControlSeconds),
+            "controlled" => units.OrderByDescending(u => u.ControlledSeconds),
+            _ => units,
+        };
+    }
+
+    private static string Time(int seconds) => $"{seconds / 60:00}:{seconds % 60:00}";
+
+    private static string Status(SandboxUnitSnapshot unit)
+    {
+        if (unit.DestroyedAt is int seconds)
+        {
+            return $"击毁 {Time(seconds)}";
+        }
+        string state = unit.InWarp ? "跃迁中" : unit.LightingCyno ? "诱导中" : "存活";
+        return state + (unit.WarpDisrupted ? " · 被反跳" : "") + (unit.Tackled ? $" · 被网 {unit.SpeedLimit:N0} m/s" : "");
+    }
+}

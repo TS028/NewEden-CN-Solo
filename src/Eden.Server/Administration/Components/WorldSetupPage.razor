@@ -10,14 +10,25 @@
     {
         <p>The configuration draft starts with your previous world's active settings.</p>
     }
-    @if (setup.Previous?.Settings is null or { Economy.StandardMarket: true })
-    {
-        <p>The Standard market uses captured public market orders. If you haven't installed a compatible snapshot,
-            run this command on the server before creating the world.</p>
-        <pre><code>@setup.MarketImportCommand</code></pre>
-    }
     <form method="post" action="/api/admin/world/setup" class="card">
         <AntiforgeryToken />
+        @if (setup.Previous is null)
+        {
+            <h2>首次离线游玩</h2>
+            <p>已有匹配的目录数据、没有市场快照时，可直接使用渐进市场创建新世界。此选项使用默认配置，支持之后在 GM 中设置吉他供货。</p>
+            <button type="submit" name="market" value="progressive">使用离线渐进市场创建并启动</button>
+            <h2>标准市场或自定义配置</h2>
+            <p>标准市场需要预先导入匹配的订单快照。使用自定义草稿时，请展开高级设置，填写后用下方按钮创建。</p>
+        }
+        @if (setup.Previous?.Settings is null or { Economy.StandardMarket: true })
+        {
+            <details>
+                <summary>查看标准市场导入命令（含本机目录，请勿截图分享）</summary>
+                <p>The Standard market uses captured public market orders. If you haven't installed a compatible snapshot,
+                    run this command on the server before creating the world.</p>
+                <pre><code>@setup.MarketImportCommand</code></pre>
+            </details>
+        }
         <details>
             <summary>Advanced settings</summary>
             <p>Open a configuration draft in a new tab, edit it, and paste the complete JSON below.

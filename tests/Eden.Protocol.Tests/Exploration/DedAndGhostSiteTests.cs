@@ -55,6 +55,30 @@ public sealed class DedAndGhostSiteTests
     }
 
     [Fact]
+    public void DedRoomNamesAreBatchedAndSignatureDefinitionsAreReused()
+    {
+        using Fixture f = new();
+        PassiveCatalogFixture.LoadDedAndGhost(f.CatalogPath);
+        using CatalogDbContext catalog = new(f.CatalogPath);
+        var definitions = catalog.Definitions;
+        _ = definitions.Items;
+        using (var load = SessionPerformance.Capture("DED first read", _ => { }))
+        {
+            var complexes = DedComplexCatalog.Read(catalog);
+            var bodies = complexes.SelectMany(c => c.Rooms).SelectMany(r => r.Objects).ToArray();
+            int names = bodies.Count(body => !string.IsNullOrEmpty(body.Name));
+            Assert.True(names > 1000);
+            Assert.True(load.Commands < names / 2, $"{load.Commands} queries for {names} named objects.");
+        }
+        ExplorationCatalogPreparation.PrepareSignatures(catalog);
+        using var warm = SessionPerformance.Capture("Prepared signatures", _ => { });
+        ExplorationCatalogPreparation.PrepareSignatures(catalog);
+        Assert.Equal(0, warm.Commands);
+        Assert.Equal(0, warm.Connections);
+        GC.KeepAlive(definitions);
+    }
+
+    [Fact]
     public void PinnedCatalogResolvesLayoutsRestrictionsAndCacheTypes()
     {
         using Fixture f = new();

@@ -88,6 +88,8 @@ public sealed partial class SettingsForm
     [Range(0, CapsuleerPopulationRules.MaximumActivePilotCap)]
     [Display(Name = "Active bot cap")]
     public int ActivePilotCap { get; set; }
+    [Range(CapsuleerPopulationRules.GlobalSimulation, CapsuleerPopulationRules.MaximumSimulationRadius)]
+    public int SimulationRadiusJumps { get; set; } = 1;
     public bool RunBotsWithoutPlayers { get; set; }
     public bool PrepareUnvisitedSystems { get; set; }
 
@@ -392,6 +394,7 @@ public sealed partial class SettingsForm
             IndustryRoutine = settings.Capsuleers.IndustryRoutine,
             CareerRoutine = settings.Capsuleers.CareerRoutine,
             OrganizationRoutine = settings.Capsuleers.OrganizationRoutine,
+            Hypernet = settings.Capsuleers.Hypernet,
             SituationalAwareness = settings.Capsuleers.SituationalAwareness,
             BeltRatting = settings.Capsuleers.BeltRatting,
             RatDamageReductionPercent = settings.Capsuleers.RatDamageReductionPercent,
@@ -399,6 +402,7 @@ public sealed partial class SettingsForm
             BotExploration = settings.Capsuleers.Exploration,
             BotWreckSalvage = settings.Capsuleers.WreckSalvage,
             ActivePilotCap = settings.Capsuleers.ActivePilotCap,
+            SimulationRadiusJumps = settings.Capsuleers.SimulationRadiusJumps,
             RunBotsWithoutPlayers = settings.Capsuleers.RunWithoutPlayers,
             PrepareUnvisitedSystems = settings.Capsuleers.PrepareUnvisitedSystems,
             TradeGoodsFreight = settings.Capsuleers.TradeGoodsFreight,
@@ -498,6 +502,7 @@ public sealed partial class SettingsForm
                 Exploration = BotExploration,
                 WreckSalvage = BotWreckSalvage,
                 ActivePilotCap = ActivePilotCap,
+                SimulationRadiusJumps = SimulationRadiusJumps,
                 RunWithoutPlayers = RunBotsWithoutPlayers,
                 PrepareUnvisitedSystems = PrepareUnvisitedSystems,
                 TradeGoodsFreight = TradeGoodsFreight,
@@ -536,6 +541,7 @@ public sealed partial class SettingsForm
                 IndustryRoutine = IndustryRoutine,
                 CareerRoutine = CareerRoutine,
                 OrganizationRoutine = OrganizationRoutine,
+                Hypernet = Hypernet,
                 Freight = new(
                     FreightVariedHulls,
                     FreightOrdinaryMinimumIsk,

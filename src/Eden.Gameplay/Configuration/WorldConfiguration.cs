@@ -128,6 +128,7 @@ public sealed record CapsuleerPopulationPolicy(
     public bool Exploration { get; init; } = true;
     public bool WreckSalvage { get; init; } = true;
     public int ActivePilotCap { get; init; }
+    public int SimulationRadiusJumps { get; init; } = 1;
     public bool RunWithoutPlayers { get; init; } = true;
     public bool PrepareUnvisitedSystems { get; init; } = true;
     public bool TradeGoodsFreight { get; init; } = true;
@@ -144,6 +145,7 @@ public sealed record CapsuleerPopulationPolicy(
     public bool AutomaticAlliances { get; init; } = true;
     public bool NewSovereigntyClaims { get; init; } = true;
     public CapsuleerFreightPolicy Freight { get; init; } = CapsuleerFreightPolicy.Default;
+    public CapsuleerHypernetPolicy Hypernet { get; init; } = CapsuleerHypernetPolicy.Default;
     public CapsuleerTravelRoutinePolicy CivilianTravel { get; init; } = new();
     public CapsuleerMiningPolicy MiningRoutine { get; init; } = new();
     public CapsuleerPvePolicy Pve { get; init; } = new();

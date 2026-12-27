@@ -39,6 +39,7 @@ public partial class SettingsPage
             [
                 (SettingsActivity.Environment, "NPCs & exploration"),
                 (SettingsActivity.PlayerBots, "Player bots"),
+                (SettingsActivity.Hypernet, "HyperNet Relay"),
                 (SettingsActivity.Advanced, "Advanced"),
             ]
         ),

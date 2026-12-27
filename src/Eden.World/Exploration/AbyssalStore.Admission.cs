@@ -75,8 +75,12 @@ internal sealed partial class AbyssalStore
             || Now >= run.ExpiresAt
             || run.Room != 0
             || CrimewatchPersistence.System(catalog, pilot.ActiveShip) != run.OriginSystemId
-            || new SpacePosition(position.X, position.Y, position.Z).DistanceTo(new(run.OriginX, run.OriginY, run.OriginZ))
-                > AbyssalRules.ActivationRange
+            || !AbyssalRules.InActivationRange(
+                new(position.X, position.Y, position.Z),
+                new(run.OriginX, run.OriginY, run.OriginZ),
+                catalog.RequireItem(pilot.ActiveShip.TypeId).Radius ?? 0,
+                database.Catalog.Items[AbyssalRules.CooperativeTraceType].Radius ?? 0
+            )
         )
         {
             throw new InvalidDataException("This Abyssal entrance is unavailable or out of range.");

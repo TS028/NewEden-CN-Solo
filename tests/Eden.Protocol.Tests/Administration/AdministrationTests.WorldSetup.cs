@@ -17,6 +17,37 @@ namespace Eden.Protocol.Tests.Administration;
 public sealed partial class AdministrationTests
 {
     [Fact]
+    public async Task WorldSetupOfflineShortcutCreatesANewProgressiveWorldWithoutAMarketSnapshot()
+    {
+        using TestWorld catalog = new();
+        string path = Path.Combine(Path.GetDirectoryName(catalog.Path)!, "offline-start.sqlite");
+        WorldDatabase database = new(path);
+        PassiveCatalogFixture.LoadUtilityHulls(database.CatalogPath, new HashSet<int> { 34 });
+        WorldSetupRequest setup = new(database, WorldSetupStore.Read(path)!);
+        const string author = "OfflineTest";
+        Assert.Throws<InvalidDataException>(() => setup.Prepare("", author, "unknown"));
+        Assert.Throws<InvalidDataException>(() => setup.Prepare(WorldSetupStore.Export(setup.Draft()), author, "progressive"));
+        Assert.False(File.Exists(path));
+
+        setup.Prepare("", author, "progressive");
+        await setup.BeginStartup();
+        var approval = await setup.Approved;
+        Assert.True(approval.NewWorld);
+        WorldInitialization.Initialize(database, setup: approval);
+        Assert.Null(WorldSetupStore.Read(path));
+        Assert.True(database.Settings.Economy.ProgressiveMarkets);
+        Assert.True(database.Settings.Economy.RegionalHubSupply);
+        Assert.True(database.Settings.Economy.BeginnerMarketSupply);
+        Assert.False(database.Settings.Economy.StandardMarket);
+        Assert.False(database.Settings.DevelopmentSupply.TestingMarket);
+        Assert.NotEmpty(WorldInitialization.Open(database).ListPilots(1000001));
+
+        WorldSetupRequest reconfigure = new(database, new WorldSetupState(NewWorld: false));
+        Assert.Throws<InvalidDataException>(() => reconfigure.Prepare("", author, "progressive"));
+        Assert.Null(WorldSetupStore.Read(path));
+    }
+
+    [Fact]
     public async Task WorldSetupRequiresAdminAndPersistsEstablishedEconomyBeforeInitialization()
     {
         using TestWorld catalog = new();
@@ -56,6 +87,7 @@ public sealed partial class AdministrationTests
         Assert.Equal("/world/setup", signIn.Headers.Location?.OriginalString);
         string page = await client.GetStringAsync("/world/setup");
         Assert.Contains("Established Universe", page);
+        Assert.Contains("name=\"market\" value=\"progressive\"", page);
         Assert.Contains("data-tools", page);
         Assert.Contains("Import-LiveMarket.py", page);
         Assert.DoesNotContain("name=\"profile\"", page);

@@ -286,8 +286,13 @@ internal sealed partial class PilotMarketStore
                 }
             );
         }
+        var gmStock = station.Id == JitaMarketStock.StationId ? JitaMarketStock.Read(world) : null;
         foreach (var retired in existing.Where(pair => !eligible.Contains(pair.Key)).Select(pair => pair.Value))
         {
+            if (!retired.Bid && retired.SourceOrderId == 0 && gmStock?.ContainsKey(retired.TypeId) == true)
+            {
+                continue;
+            }
             retired.Remaining = 0;
             retired.Issued = 0;
         }

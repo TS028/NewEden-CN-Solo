@@ -449,6 +449,9 @@ public sealed partial class AdministrationTests
 
         internal Task Change(string property, object value) => Dispatch(Input(property), "onchange", new ChangeEventArgs { Value = value });
 
+        internal Task InputText(string property, string value) =>
+            Dispatch(Input(property), "oninput", new ChangeEventArgs { Value = value });
+
         internal Task ChangeSelection(string name, string value) =>
             Dispatch(
                 Elements(Root).Single(element => element.Name == "select" && Equals(element.Attributes.GetValueOrDefault("name"), name)),

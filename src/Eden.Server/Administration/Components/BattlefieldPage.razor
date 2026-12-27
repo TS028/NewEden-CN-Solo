@@ -1,0 +1,480 @@
+@page "/battlefield"
+@attribute [Authorize(Policy = AdministratorAccounts.Policy)]
+@using Eden.Gameplay.Combat
+@inject AdministrationOperations Operations
+@inject AuthenticationStateProvider Authentication
+@implements IDisposable
+
+<PageTitle>深空沙盒战场 · Eden</PageTitle>
+
+<div data-no-zh>
+<div class="settings-hero">
+    <div>
+        <h1>深空沙盒战场</h1>
+        <p class="muted">
+            在<strong>普通 0.0 星系深空</strong>部署 NPC 或 AI 玩家小队，可混合编队。所有单位仅存在于内存中。<strong>零存档污染、零赏金/掉落/声望变动、一键彻底清场</strong>。
+        </p>
+    </div>
+    <div class="toolbar">
+        <span class="badge">@PhaseLabel(Battle?.Phase ?? SandboxMatchPhase.Idle)</span>
+        <button type="button" class="secondary" @onclick="RefreshAll" disabled="@Busy">刷新状态</button>
+    </div>
+</div>
+
+@if (Error is not null)
+{
+    <p class="error" role="alert">@Error</p>
+}
+@if (Message is not null)
+{
+    <p class="notice" role="status">@Message</p>
+}
+
+@if (Pilots.Count == 0)
+{
+    <section class="card">
+        <p class="muted">当前存档中还没有已创建的玩家角色，请先登录游戏创建角色。</p>
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>1. 观战位置与空域校验</h2>
+        <div class="toolbar">
+            <label>
+                选择角色
+                <select @bind="SelectedPilotId" @bind:after="RefreshContext">
+                    @foreach (var p in Pilots)
+                    {
+                        <option value="@p.PilotId">@p.PilotName（@(p.IsOnline ? "在线" : "离线") · @p.SystemName）</option>
+                    }
+                </select>
+            </label>
+            <button type="button" class="secondary" @onclick="RefreshContext" disabled="@Busy">重新检测位置</button>
+        </div>
+        @if (Context is { } ctx)
+        {
+            <dl class="readings">
+                <div><dt>上次检测星系</dt><dd>@ctx.SystemName @if (ctx.RegionName.Length > 0) { <span class="muted">（@ctx.RegionName）</span> }</dd></div>
+                <div><dt>安全等级</dt><dd>@ctx.Security.ToString("F2")</dd></div>
+                <div><dt>位置状态</dt><dd>@(ctx.Docked ? "停靠空间站内" : "太空中")</dd></div>
+                <div><dt>战场可用性</dt><dd>@(ctx.IsEligibleNullsec ? "● 可部署（普通 0.0 深空）" : "○ 暂不可用")</dd></div>
+            </dl>
+            @if (!string.IsNullOrEmpty(ctx.EligibilityReason))
+            {
+                <p class="error">@ctx.EligibilityReason</p>
+            }
+            @if (ctx.SuggestedNullsecSystems.Count > 0)
+            {
+                <p class="muted" style="margin-top:8px;">
+                    常用普通 0.0 星系（游戏聊天框输入即可直达，需开启 GM 指令）：
+                    @foreach (var sys in ctx.SuggestedNullsecSystems)
+                    {
+                        <span style="margin-right:10px;display:inline-block;">
+                            <strong>@sys.Name</strong>（@sys.RegionName）<code>/tr me @sys.SystemId</code>
+                        </span>
+                    }
+                </p>
+            }
+        }
+    </section>
+
+    <section class="card">
+        <h2>2. 编队与部署计划</h2>
+        <details style="margin:12px 0;">
+            <summary>我的编队模板 · @Templates.Count / 20</summary>
+            <p class="muted">模板在当前浏览器保存编队、阵型和开战策略。保存同名模板会替换旧编成。跨设备可复制单个模板的 JSON。</p>
+            <div class="toolbar" style="gap:8px;flex-wrap:wrap;">
+                <input placeholder="模板名称" aria-label="模板名称" maxlength="32" @bind="TemplateName" />
+                <button type="button" disabled="@(!TemplatesReady || Busy)" @onclick="() => SaveTemplate(SandboxTeam.Red)">保存红队</button>
+                <button type="button" disabled="@(!TemplatesReady || Busy)" @onclick="() => SaveTemplate(SandboxTeam.Blue)">保存蓝队</button>
+            </div>
+            @if (StorageNotice is not null)
+            {
+                <p role="status">@StorageNotice</p>
+            }
+            @foreach (var plan in Templates)
+            {
+                <div class="toolbar" style="gap:8px;flex-wrap:wrap;margin-top:8px;">
+                    <strong>@plan.Name · @plan.Fleet.Sum(f => f.Count) 艘 · @ShapeName(plan.Layout.Shape) · @SandboxBattlefieldRules.PriorityLabel(plan.Priority)</strong>
+                    <button type="button" class="secondary" @onclick="() => FillBlueprint(plan, SandboxTeam.Red)">填入红队</button>
+                    <button type="button" class="secondary" @onclick="() => FillBlueprint(plan, SandboxTeam.Blue)">填入蓝队</button>
+                    <button type="button" class="secondary" @onclick="() => TemplateJson = JsonSerializer.Serialize(plan)">导出到下方</button>
+                    <button type="button" class="secondary" disabled="@Busy" @onclick="() => DeleteTemplate(plan)">删除</button>
+                </div>
+            }
+            <textarea style="width:100%;margin:10px 0;" rows="3" maxlength="6000" placeholder="编队 JSON" @bind="TemplateJson"></textarea>
+            <button type="button" class="secondary" disabled="@(!TemplatesReady || Busy)" @onclick="() => SaveTemplate(null)">校验并导入</button>
+        </details>
+        <div class="toolbar" role="group" aria-label="编队模式" style="margin-bottom:12px;flex-wrap:wrap;">
+            <button type="button" class="@(SquadMode ? "secondary" : "")" aria-pressed="@(!SquadMode)"
+                    @onclick="() => SquadMode = false">NPC 对战</button>
+            <button type="button" class="@(SquadMode ? "" : "secondary")" aria-pressed="@SquadMode"
+                    @onclick="() => SquadMode = true">AI 玩家小队 0.0 遭遇战</button>
+            <span class="muted">切换模式保留两队编成，部署后生效。</span>
+        </div>
+        @if (SquadMode)
+        {
+            <p class="muted">使用真实船体和模拟 T2 配装。填入预设只替换所选队伍，可继续添加单舰或下方的 NPC。</p>
+            @if (Squads.Squads.Count < 5)
+            {
+                <p role="status">部分预设缺少可用船体、模型或基础属性，已隐藏。</p>
+            }
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;">
+                @foreach (var squad in Squads.Squads)
+                {
+                    <div style="padding:12px;border:1px solid #8297b64d;border-radius:8px;">
+                        <strong>@squad.Label · @squad.Fleet.Sum(e => e.Count) 人</strong>
+                        <p class="muted">@string.Join(" / ", squad.Fleet.Select(e => $"{Squads.Hulls.Single(h => h.TypeId == e.TypeId).Name} × {e.Count}"))</p>
+                        <div class="toolbar">
+                            <button type="button" class="secondary" disabled="@Busy" @onclick="() => FillSquad(SandboxTeam.Red, squad)">填入红队</button>
+                            <button type="button" class="secondary" disabled="@Busy" @onclick="() => FillSquad(SandboxTeam.Blue, squad)">填入蓝队</button>
+                        </div>
+                    </div>
+                }
+            </div>
+            <details style="margin:14px 0;">
+                <summary>微调 AI 单舰 · @Squads.Hulls.Count 种船体</summary>
+                <div style="overflow-x:auto;">
+                    <table>
+                        <thead><tr><th>船体</th><th>角色</th><th>配装参数</th><th>单舰增援</th></tr></thead>
+                        <tbody>
+                            @foreach (var hull in Squads.Hulls)
+                            {
+                                <tr>
+                                    <td>@hull.Name · @hull.TypeId</td>
+                                    <td>@RoleLabel(hull.Role, hull.Tactic)</td>
+                                    <td>@FitLabel(hull)</td>
+                                    <td>
+                                        <button type="button" class="secondary" @onclick="() => AddToTeam(SandboxTeam.Red, hull, 1)">+ 红队</button>
+                                        <button type="button" class="secondary" @onclick="() => AddToTeam(SandboxTeam.Blue, hull, 1)">+ 蓝队</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <h3>混编 NPC</h3>
+        }
+        else if (Presets.Count > 0)
+        {
+            <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;">
+                <span class="muted">快速填入预设：</span>
+                @foreach (var preset in Presets)
+                {
+                    <button type="button" class="secondary" @onclick="() => ApplyPreset(preset)" disabled="@Busy" title="@preset.Description">@preset.Label</button>
+                }
+            </div>
+        }
+
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <label style="margin:0;">
+                阵营
+                <select @bind="FactionFilter" @bind:after="SearchNpcs">
+                    <option value="all">全部阵营</option>
+                    <option value="diamond">菱形怪 ♦</option>
+                    <option value="concord">统合部 CONCORD</option>
+                    <option value="edencom">EDENCOM</option>
+                    <option value="rogue_drone">游荡无人机</option>
+                    <option value="mordu">莫德团</option>
+                    <option value="empire_navy">帝国海军</option>
+                    <option value="triglavian">三神裔</option>
+                    <option value="sleeper_drifter">冬眠者 / 漂泊者</option>
+                    <option value="sansha">萨沙</option>
+                    <option value="blood_raider">血袭者</option>
+                    <option value="guristas">古斯塔斯</option>
+                    <option value="serpentis">天蛇</option>
+                    <option value="angel">天使</option>
+                    <option value="other">其他 NPC</option>
+                </select>
+            </label>
+            <label style="margin:0;">
+                舰级
+                <select @bind="ShipClassFilter" @bind:after="SearchNpcs">
+                    <option value="all">全部舰级</option>
+                    <option value="frigate">护卫舰</option>
+                    <option value="destroyer">驱逐舰</option>
+                    <option value="cruiser">巡洋舰</option>
+                    <option value="battlecruiser">战列巡洋舰</option>
+                    <option value="battleship">战列舰</option>
+                    <option value="capital">旗舰 / 超旗</option>
+                    <option value="boss">官员 / 首领</option>
+                    <option value="other_ship">其他 / 特种</option>
+                </select>
+            </label>
+            <label style="margin:0;">
+                战斗角色 / 武器
+                <select @bind="RoleFilter" @bind:after="SearchNpcs">
+                    <option value="all">全部角色</option>
+                    <option value="damage">输出</option>
+                    <option value="support">后勤</option>
+                    <option value="point">反跳</option>
+                    <option value="missile">导弹</option>
+                    <option value="gun">非导弹输出</option>
+                </select>
+            </label>
+            <label style="margin:0;">
+                排序
+                <select @bind="SortBy" @bind:after="SearchNpcs">
+                    <option value="balanced">默认推荐</option>
+                    <option value="hp_desc">血量从高到低</option>
+                    <option value="hp_asc">血量从低到高</option>
+                    <option value="dps_desc">火力从高到低</option>
+                    <option value="speed_desc">航速从快到慢</option>
+                </select>
+            </label>
+            <label style="margin:0;display:flex;align-items:center;gap:6px;padding-top:18px;cursor:pointer;">
+                <input type="checkbox" @bind="DeduplicateModels" @bind:after="SearchNpcs" style="width:auto;" />
+                隐藏同模型重复舰船（推荐）
+            </label>
+        </div>
+
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <label style="margin:0;flex:1;min-width:220px;">
+                搜索 NPC 舰船（中文/英文/舰级/ID）
+                <input type="text" @bind="SearchQuery" @bind:event="oninput" @bind:after="SearchNpcs" placeholder="如：海军、三神裔、Vedmak、战列、巡洋..." />
+            </label>
+            <label style="margin:0;width:90px;">
+                数量
+                <input type="number" @bind="AddCount" min="1" max="25" />
+            </label>
+            <button type="button" @onclick="SearchNpcs" disabled="@Busy">搜索</button>
+        </div>
+
+        @if (DeduplicateModels)
+        {
+            <p class="muted" style="margin:0 0 8px 0;">
+                精选去重库：<strong>@CuratedNpcCount</strong> 艘（已清理 @(Math.Max(0, RawNpcCount - CuratedNpcCount)) 艘同模型/活动杂项，原始 @RawNpcCount 艘） · 当前命中 @MatchedNpcCount 艘（显示前 @SearchResults.Count 艘）
+            </p>
+        }
+        else
+        {
+            <p class="muted" style="margin:0 0 8px 0;">
+                完整原始库：<strong>@RawNpcCount</strong> 艘 · 当前命中 @MatchedNpcCount 艘（显示前 @SearchResults.Count 艘）
+            </p>
+        }
+
+        @if (SearchResults.Count > 0)
+        {
+            <div class="scroll" style="max-height:280px;margin-bottom:14px;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>名称</th>
+                            <th>阵营</th>
+                            <th>舰级</th>
+                            <th>HP</th>
+                            <th>角色</th>
+                            <th>估算 DPS / 遥修</th>
+                            <th>射程</th>
+                            <th>航速</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var entry in SearchResults)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@entry.Name</strong>
+                                    <span class="muted">(@entry.TypeId)</span>
+                                    @if (DeduplicateModels && entry.VariantCount > 1)
+                                    {
+                                        <span class="muted" title="已自动合并同模型变体">· 同模×@entry.VariantCount</span>
+                                    }
+                                </td>
+                                <td>@entry.FactionLabel</td>
+                                <td>@entry.ShipClassLabel</td>
+                                <td>@entry.TotalHp.ToString("N0")</td>
+                                <td>@RoleLabel(entry.Role)@(entry.EstimatedFit ? " · 估算" : "")</td>
+                                <td>@(entry.Role == SandboxRole.Logistics ? FitLabel(entry) : entry.EstimatedDps.ToString("N1"))</td>
+                                <td>@(((entry.Role == SandboxRole.Logistics ? entry.RepairRangeMeters : entry.EffectiveRangeMeters) / 1000.0).ToString("F1")) km</td>
+                                <td>@entry.MaxSpeed.ToString("N0") m/s</td>
+                                <td style="white-space:nowrap;">
+                                    <button type="button" class="secondary" style="padding:3px 8px;font-size:12px;" @onclick="() => AddToTeam(SandboxTeam.Red, entry)">+ 红队</button>
+                                    <button type="button" class="secondary" style="padding:3px 8px;font-size:12px;" @onclick="() => AddToTeam(SandboxTeam.Blue, entry)">+ 蓝队</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else
+        {
+            <p class="muted" style="margin:0 0 14px 0;">未找到匹配的 NPC 舰船，请更换阵营筛选或搜索关键词。</p>
+        }
+
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <button type="button" class="secondary" @onclick="Exchange">红蓝互换</button>
+            <button type="button" class="secondary" @onclick="() => Mirror(true)">红队复制到蓝队</button>
+            <button type="button" class="secondary" @onclick="() => Mirror(false)">蓝队复制到红队</button>
+            <span class="muted">只修改编队草稿，含阵型。随机编队使用搜索栏的数量。</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:14px;">
+            <div class="card" style="margin:0;border:1px solid #8a3030;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <h3 style="margin:0;color:#ff8a8a;">红队（@RedRoster.Sum(r => r.Count) / @SandboxBattlefieldRules.MaxUnitsPerTeam）</h3>
+                    @if (RedRoster.Count > 0)
+                    {
+                        <button type="button" class="secondary" style="padding:2px 8px;font-size:12px;" @onclick="() => ClearTeam(SandboxTeam.Red)">清空</button>
+                    }
+                </div>
+                <p class="muted">@Forecast(RedRoster)</p>
+                <label>开战策略
+                    <select @bind="RedPlan.Priority">
+                        @foreach (var priority in Enum.GetValues<SandboxPriority>())
+                        {
+                            <option value="@priority">@SandboxBattlefieldRules.PriorityLabel(priority)</option>
+                        }
+                    </select>
+                </label>
+                <div class="toolbar" style="flex-wrap:wrap;gap:6px;">
+                    <label>阵型
+                        <select @bind="RedPlan.Shape">
+                            @foreach (var shape in Enum.GetValues<SandboxFormation>())
+                            {
+                                <option value="@shape">@ShapeName(shape)</option>
+                            }
+                        </select>
+                    </label>
+                    <label>间距 km<input style="width:80px;" type="number" min="0.5" max="10" step="0.5" @bind="RedPlan.SpacingKm" /></label>
+                    <label>转角 °<input style="width:80px;" type="number" min="-180" max="180" @bind="RedPlan.Heading" /></label>
+                </div>
+                <div class="toolbar" style="flex-wrap:wrap;gap:6px;margin:10px 0;">
+                    <button type="button" class="secondary" @onclick="() => Resize(RedRoster, true)">翻倍</button>
+                    <button type="button" class="secondary" @onclick="() => Resize(RedRoster, false)">减半</button>
+                    <button type="button" class="secondary" @onclick="() => Randomize(SandboxTeam.Red)">随机组队</button>
+                </div>
+                @if (RedRoster.Count == 0)
+                {
+                    <p class="muted">尚未添加红队舰船</p>
+                }
+                else
+                {
+                    <ul style="list-style:none;padding:0;margin:0;">
+                        @foreach (var item in RedRoster)
+                        {
+                            <li style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span>@item.Name</span>
+                                <input type="number" style="width:72px;" min="1" max="25" aria-label="@($"{item.Name} 数量")" @bind="item.Count" />
+                                <button type="button" class="secondary" style="padding:2px 8px;font-size:12px;" @onclick="() => RemoveFromTeam(SandboxTeam.Red, item.TypeId)">移除</button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+            <div class="card" style="margin:0;border:1px solid #2e5d8a;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <h3 style="margin:0;color:#82bfff;">蓝队（@BlueRoster.Sum(b => b.Count) / @SandboxBattlefieldRules.MaxUnitsPerTeam）</h3>
+                    @if (BlueRoster.Count > 0)
+                    {
+                        <button type="button" class="secondary" style="padding:2px 8px;font-size:12px;" @onclick="() => ClearTeam(SandboxTeam.Blue)">清空</button>
+                    }
+                </div>
+                <p class="muted">@Forecast(BlueRoster)</p>
+                <label>开战策略
+                    <select @bind="BluePlan.Priority">
+                        @foreach (var priority in Enum.GetValues<SandboxPriority>())
+                        {
+                            <option value="@priority">@SandboxBattlefieldRules.PriorityLabel(priority)</option>
+                        }
+                    </select>
+                </label>
+                <div class="toolbar" style="flex-wrap:wrap;gap:6px;">
+                    <label>阵型
+                        <select @bind="BluePlan.Shape">
+                            @foreach (var shape in Enum.GetValues<SandboxFormation>())
+                            {
+                                <option value="@shape">@ShapeName(shape)</option>
+                            }
+                        </select>
+                    </label>
+                    <label>间距 km<input style="width:80px;" type="number" min="0.5" max="10" step="0.5" @bind="BluePlan.SpacingKm" /></label>
+                    <label>转角 °<input style="width:80px;" type="number" min="-180" max="180" @bind="BluePlan.Heading" /></label>
+                </div>
+                <div class="toolbar" style="flex-wrap:wrap;gap:6px;margin:10px 0;">
+                    <button type="button" class="secondary" @onclick="() => Resize(BlueRoster, true)">翻倍</button>
+                    <button type="button" class="secondary" @onclick="() => Resize(BlueRoster, false)">减半</button>
+                    <button type="button" class="secondary" @onclick="() => Randomize(SandboxTeam.Blue)">随机组队</button>
+                </div>
+                @if (BlueRoster.Count == 0)
+                {
+                    <p class="muted">尚未添加蓝队舰船</p>
+                }
+                else
+                {
+                    <ul style="list-style:none;padding:0;margin:0;">
+                        @foreach (var item in BlueRoster)
+                        {
+                            <li style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span>@item.Name</span>
+                                <input type="number" style="width:72px;" min="1" max="25" aria-label="@($"{item.Name} 数量")" @bind="item.Count" />
+                                <button type="button" class="secondary" style="padding:2px 8px;font-size:12px;" @onclick="() => RemoveFromTeam(SandboxTeam.Blue, item.TypeId)">移除</button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>3. 战场控制与实时战况</h2>
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <label style="margin:0;width:130px;">
+                初始间距（km）
+                <input type="number" @bind="SeparationKm" min="5" max="150" />
+            </label>
+            <label style="margin:0;width:130px;">
+                时长上限（分钟）
+                <input type="number" @bind="MaxMinutes" min="1" max="60" />
+            </label>
+            <button type="button" @onclick="Deploy" disabled="@(Busy || Context?.IsEligibleNullsec != true)">部署舰队</button>
+            <button type="button" @onclick="StartBattle" disabled="@(Busy || Battle?.Phase != SandboxMatchPhase.Deployed)">开始交战</button>
+            @if (Battle?.Phase == SandboxMatchPhase.Running)
+            {
+                <button type="button" class="secondary" @onclick="PauseBattle" disabled="@Busy">暂停</button>
+            }
+            else if (Battle?.Phase == SandboxMatchPhase.Paused)
+            {
+                <button type="button" class="secondary" @onclick="ResumeBattle" disabled="@Busy">继续</button>
+            }
+            <button type="button" class="secondary" @onclick="RematchBattle" disabled="@(Busy || Battle?.Phase == SandboxMatchPhase.Idle)">原地再来一局</button>
+            <button type="button" class="secondary" @onclick="ClearBattle" disabled="@(Busy || Battle?.Phase == SandboxMatchPhase.Idle)">结束并清场</button>
+        </div>
+
+        @if (Battle is { Phase: SandboxMatchPhase.Deployed or SandboxMatchPhase.Running or SandboxMatchPhase.Paused } active)
+        {
+            <h3>现场指挥</h3>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;">
+                <BattlefieldOrders Battle="active" Side="SandboxTeam.Red" Busy="Busy" Command="IssueOrder" />
+                <BattlefieldOrders Battle="active" Side="SandboxTeam.Blue" Busy="Busy" Command="IssueOrder" />
+            </div>
+            <p class="muted">指令在下一轮生效。集火目标被击毁后恢复策略。诱导舰优先会从准备点火时开始追击。没有对应目标时自主选敌。后勤继续救援，重开沿用部署时的策略。</p>
+            <BattlefieldReinforcements @key="active.MatchId" Battle="active" Options="Squads" Busy="Busy"
+                Red="ToFleet(RedRoster)" Blue="ToFleet(BlueRoster)" RedLayout="RedPlan.Layout" BlueLayout="BluePlan.Layout"
+                Results="SearchResults" Queue="QueueWave" Cancel="CancelWave" />
+        }
+        @if (Battle is { } b && b.Phase != SandboxMatchPhase.Idle)
+        {
+            <dl class="readings">
+                <div><dt>当前状态</dt><dd>@PhaseLabel(b.Phase)</dd></div>
+                <div><dt>已进行时长</dt><dd>@($"{b.ElapsedSeconds / 60:00}:{b.ElapsedSeconds % 60:00}") / @($"{b.MaxDurationSeconds / 60:00}:{b.MaxDurationSeconds % 60:00}")</dd></div>
+                <div><dt>红队存活 / 累计参战</dt><dd>@b.Red.AliveCount / @b.Red.InitialCount（已损失 @b.Red.DestroyedCount）</dd></div>
+                <div><dt>蓝队存活 / 累计参战</dt><dd>@b.Blue.AliveCount / @b.Blue.InitialCount（已损失 @b.Blue.DestroyedCount）</dd></div>
+                <div><dt>红队总伤害</dt><dd>@b.Red.TotalDamageDealt.ToString("N0")</dd></div>
+                <div><dt>蓝队总伤害</dt><dd>@b.Blue.TotalDamageDealt.ToString("N0")</dd></div>
+            </dl>
+            @if (!string.IsNullOrEmpty(b.EndReason))
+            {
+                <p class="notice">@b.EndReason</p>
+            }
+
+            <BattlefieldPerformance @key="(nameof(BattlefieldPerformance), b.MatchId)" Battle="b" />
+            <BattlefieldReport @key="(nameof(BattlefieldReport), b.MatchId)" Battle="b" />
+        }
+    </section>
+}
+</div>

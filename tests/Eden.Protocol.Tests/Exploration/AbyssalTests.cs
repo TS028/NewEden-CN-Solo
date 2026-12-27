@@ -231,7 +231,7 @@ public sealed class AbyssalTests
         Assert.Equal(6, saved.Set<OwnedItem>().Where(i => i.LocationId == ship && i.TypeId == 48112).Sum(i => i.Quantity));
     }
 
-    internal static void KillRoom(Fixture f, LiveWorld live, long run)
+    internal static void KillRoom(Fixture f, LiveWorld live, long run, bool preservePylons = false)
     {
         using var transaction = live.Economy.Begin(new(pilots: [f.PilotId]));
         using CatalogDbContext catalog = new(f.CatalogPath);
@@ -242,6 +242,12 @@ public sealed class AbyssalTests
                     n.EncounterId == run
                     && n.AnchorKind == NpcAnchorKind.Abyssal
                     && !AbyssalLootRules.IsExtraction(n.TypeId)
+                    && (
+                        !preservePylons
+                        || n.Role != NpcRole.MissionStructure
+                        || n.TypeId == AbyssalRules.CacheType
+                        || n.TypeId == AbyssalRules.CooperativeCacheType
+                    )
                     && n.DestroyedAt == null
                     && n.RetiredAt == null
                 )
@@ -307,6 +313,13 @@ public sealed class AbyssalTests
         Assert.Equal(PilotCallResult.None, handler.Call(context, "abyssalMgr", "AbyssalEntranceDeployment", [filament, 1L]));
         var run = abyss.Read(f.PilotId)!;
         Assert.Equal(run.SystemId, context.Pilot.SystemId);
+        Assert.True(context.Flight.AwaitingAbyssalEntry);
+        Assert.DoesNotContain(context.Notifications, n => n is EnteringAbyssalDungeon);
+        Assert.DoesNotContain(context.Flight.Updates, u => u.Command is DestinyCommand.SetState);
+        Assert.Equal(PilotCallResult.None, handler.Call(context, "abyssalMgr", "ClientIsReady", []));
+        Assert.False(context.Flight.AwaitingAbyssalEntry);
+        Assert.True(context.Flight.HasAbyssalRoomScene);
+        Assert.Single(context.Flight.Updates, u => u.Command is DestinyCommand.SetState);
         Assert.Contains(context.Notifications, n => n is AbyssalLocationEntered);
         var environment = Assert.Single(context.Notifications.OfType<EnteringAbyssalDungeon>());
         Assert.Equal(run.Layout.Scene.DungeonId, environment.Arguments[0]);
@@ -331,6 +344,7 @@ public sealed class AbyssalTests
         Assert.Equal(0, measured.Commands);
         Assert.Equal(0, measured.Connections);
         Assert.Equal(0, measured.FittingCalculations);
+        Assert.Single(context.Flight.Updates, u => u.Command is DestinyCommand.SetState);
         Assert.Equal(new object?[] { run.Id, 11 }, new AbyssalFinished(run.Id).Arguments);
     }
 

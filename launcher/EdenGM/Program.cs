@@ -306,7 +306,7 @@ internal sealed class SetupDialog : Form
         };
         layout.Controls.Add(browseServer, 2, 1);
 
-        _hint.Text = "说明：开源仓库不包含任何 EVE 客户端资产。请选择自备 Build 3662168 目录。\n首次保存时将自动生成随机管理员凭据，并通过 Windows DPAPI 加密写入本地 LocalAdmin.xml。";
+        _hint.Text = "请选择用 tools\\DevelopmentClient.ps1 准备好的 Build 3662168 独立副本。操作步骤见 README。\n首次保存会在本机生成加密的管理员凭据。";
         layout.Controls.Add(_hint, 0, 2);
         layout.SetColumnSpan(_hint, 3);
 
@@ -332,6 +332,17 @@ internal sealed class SetupDialog : Form
             || !Directory.Exists(Path.Combine(clientRoot, "ResFiles")))
         {
             MessageBox.Show(this, "所选客户端目录无效，请确认包含 tq\\bin64\\exefile.exe、tq\\resfileindex.txt 和 ResFiles 目录。", "配置检查", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (!File.Exists(Path.Combine(clientRoot, ".eden-client-ready")))
+        {
+            MessageBox.Show(
+                this,
+                "这个目录尚未准备为独立副本。请按 README 运行 tools\\DevelopmentClient.ps1，再选择生成的副本目录。",
+                "请选择已准备的客户端副本",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning
+            );
             return;
         }
         if (string.IsNullOrWhiteSpace(serverExe) || !File.Exists(serverExe))
@@ -1030,7 +1041,10 @@ internal sealed class PanelWindow : Form
             string zhPath = Path.Combine(AppContext.BaseDirectory, "zh.js");
             if (File.Exists(zhPath))
             {
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(zhPath, Encoding.UTF8));
+                // Keep the translation script restricted to the exact configured loopback origin.
+                string script = File.ReadAllText(zhPath, Encoding.UTF8)
+                    .Replace("http://127.0.0.1:26003", Host, StringComparison.Ordinal);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
             }
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
@@ -1120,7 +1134,23 @@ internal sealed class PanelWindow : Form
 
             if (_test)
             {
-                string ok = await core.ExecuteScriptAsync("!!document.body && document.body.innerText.includes('世界设置') && !document.querySelector('input[type=password]')");
+                // A fresh installation redirects to setup. An existing world opens Settings.
+                string ok = await core.ExecuteScriptAsync("""
+                    (() => {
+                        const admin = document.querySelector('.admin-nav form[action="/logout"]');
+                        if (!admin || document.querySelector('input[type=password]') ||
+                            document.documentElement.lang !== 'zh-CN' ||
+                            document.querySelector('.admin-brand small')?.textContent.trim() !== '服务器管理') {
+                            return false;
+                        }
+                        if (location.pathname === '/world/setup') {
+                            return !!document.querySelector('main form[action="/api/admin/world/setup"]') &&
+                                document.querySelector('main h1')?.textContent.trim() === '创建你的世界';
+                        }
+                        return location.pathname === '/' && !!document.querySelector('main .settings-hero') &&
+                            document.querySelector('main h1')?.textContent.trim() === '世界设置';
+                    })()
+                    """);
                 if (ok != "true")
                 {
                     Fail("管理页验证失败。");

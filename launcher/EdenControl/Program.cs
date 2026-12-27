@@ -308,6 +308,10 @@ internal static partial class Program
         {
             Check(!string.IsNullOrWhiteSpace(paths.ClientRoot) && Directory.Exists(paths.ClientRoot), "请先在 config.json 或启动器配置向导中设置 EVE Build 3662168 客户端目录。");
             Check(File.Exists(gameExe), $"未在客户端目录找到游戏主程序：{gameExe}");
+            Check(
+                File.Exists(Path.Combine(paths.ClientRoot, ".eden-client-ready")),
+                "请选择已准备的独立客户端副本。请先按 README 运行 tools\\DevelopmentClient.ps1，然后在启动器中选择生成的副本目录。"
+            );
             Check(hasWorld, $"数据目录缺少 world.sqlite 或 catalog.sqlite（{paths.DataDir}）。请先点击「开服」并在后台完成世界初始化。");
             Check(FindProcess(gameExe) is null, "游戏已经在运行。");
         }

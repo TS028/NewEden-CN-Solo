@@ -706,6 +706,8 @@ internal sealed partial class LiveWorld : IDisposable
     }
 
     private const int SlowOwnershipMilliseconds = 250;
+    private CapsuleerSlowHold? _lastSlowTrafficHold;
+    internal CapsuleerSlowHold? LastSlowTrafficHold => Volatile.Read(ref _lastSlowTrafficHold);
     private string? _ownerDescription;
     private CapsuleerJob? _trafficJob;
     private int _trafficSystem;
@@ -753,6 +755,10 @@ internal sealed partial class LiveWorld : IDisposable
                 ownership.Dispose();
                 if (elapsed.TotalMilliseconds >= SlowOwnershipMilliseconds)
                 {
+                    if (job is not null)
+                    {
+                        Volatile.Write(ref world._lastSlowTrafficHold, new(job.PilotId, system, job.Action, elapsed.TotalMilliseconds));
+                    }
                     string detail = job is null ? "" : $" Included {job.Action} for pilot {job.PilotId} in system {system}.";
                     ServerLog.Console.Warning($"Slow world owner {operation}: {elapsed.TotalMilliseconds:F2} ms held.{detail}");
                 }

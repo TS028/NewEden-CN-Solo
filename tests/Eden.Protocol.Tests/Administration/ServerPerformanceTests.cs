@@ -1,3 +1,4 @@
+using Eden.Gameplay.Capsuleers;
 using Eden.Infrastructure.Diagnostics;
 using Eden.Server;
 using Eden.Server.Administration;
@@ -87,6 +88,56 @@ public sealed class ServerPerformanceTests
 
         clock.Seconds = 126;
         Assert.All(monitor.Read().FrameHistory, interval => Assert.Equal(0, interval.Count));
+    }
+
+    [Fact]
+    public void SchedulerHistoryIsSharedBoundedAndDoesNotInventActivityAcrossGaps()
+    {
+        TestClock clock = new();
+        CapsuleerRuntimeSummary runtime = CapsuleerRuntimeSummary.Empty;
+        ServerPerformanceMonitor monitor = new(
+            clock,
+            new(),
+            readResources: () => Sample(),
+            readCapsuleers: () => new(runtime, 0)
+        );
+        var first = monitor.Read();
+        Assert.Equal(60, first.CapsuleerHistory.Length);
+        Assert.Null(first.CapsuleerHistory[^1]!.ActionsPerSecond);
+        runtime = runtime with
+        {
+            CompletedActions = 15,
+            OldestDelayTicks = TimeSpan.FromMilliseconds(25).Ticks,
+            DueJobs = 3,
+            BudgetOverruns = 2,
+            Failures = 1,
+        };
+        clock.Milliseconds = 1999;
+        Assert.Same(first, monitor.Read());
+        clock.Seconds = 2;
+        var sample = monitor.Read().CapsuleerHistory[^1]!;
+        Assert.Equal(7.5, sample.ActionsPerSecond);
+        Assert.Equal(2, sample.NewOverruns);
+        Assert.Equal(1, sample.NewFailures);
+        Assert.Equal(3, sample.Due);
+        Assert.Equal(25, sample.Delay.TotalMilliseconds);
+        Assert.Equal(0, first.CapsuleerHistory[^1]!.Due);
+        clock.AdvanceWallTime(TimeSpan.FromHours(-1));
+        clock.AdvanceElapsed(TimeSpan.FromSeconds(4));
+        var gap = monitor.Read().CapsuleerHistory;
+        Assert.Same(sample, gap[^3]);
+        Assert.Null(gap[^2]);
+        Assert.Null(gap[^1]!.NewOverruns);
+        Assert.Null(gap[^1]!.ActionsPerSecond);
+        clock.AdvanceElapsed(TimeSpan.FromSeconds(2));
+        runtime = CapsuleerRuntimeSummary.Empty;
+        var reset = monitor.Read().CapsuleerHistory[^1]!;
+        Assert.Null(reset.NewFailures);
+        Assert.Null(reset.ActionsPerSecond);
+        clock.AdvanceElapsed(TimeSpan.FromSeconds(120));
+        Assert.Single(monitor.Read().CapsuleerHistory, x => x is not null);
+        var unavailable = new ServerPerformanceMonitor(clock, new(), readResources: () => Sample());
+        Assert.Empty(unavailable.Read().CapsuleerHistory);
     }
 
     [Fact]

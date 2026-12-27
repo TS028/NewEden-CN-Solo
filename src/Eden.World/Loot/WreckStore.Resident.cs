@@ -116,14 +116,11 @@ internal sealed partial class WreckStore
         world.RequireUncloaked(pilot.ActiveShipId);
         var hull = catalog.RequireItem(pilot.ActiveShip.TypeId);
         var type = catalog.RequireItem(wreck.TypeId);
-        if (
-            new SpacePosition(position.X, position.Y, position.Z).DistanceTo(
-                LiveWorld.Find(world.WorldPath)?.Tractors.Position(wreck.Id) ?? new(wreck.X, wreck.Y, wreck.Z)
-            )
-                - (hull.Radius ?? 0)
-                - (type.Radius ?? 0)
-            > WreckDefinitions.TransferRange
-        )
+        // Inventory runs in the shared context. A tractor in the wreck's system may have
+        // moved it since the last checkpoint, just as for targeting and salvaging.
+        var target = LiveWorld.Find(world.WorldPath)?.PublishedPosition(wreck.SystemId, wreck.Id) ?? new(wreck.X, wreck.Y, wreck.Z);
+        double distance = new SpacePosition(position.X, position.Y, position.Z).DistanceTo(target);
+        if (distance - (hull.Radius ?? 0) - (type.Radius ?? 0) > WreckDefinitions.TransferRange)
         {
             throw new InvalidDataException("Approach within 2,500 m of the wreck to transfer its contents.");
         }

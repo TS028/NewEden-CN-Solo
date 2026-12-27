@@ -73,10 +73,15 @@ internal static class DedComplexCatalog
     private static ImmutableArray<DedComplex> Load(CatalogDbContext catalog, int unused)
     {
         List<DedComplex> complexes = [];
-        foreach (var binding in s_content.Value.Complexes)
+        var bindings = s_content.Value.Complexes;
+        var dungeons = catalog.ReadMany(CatalogData.Client.Dungeons, bindings.Select(b => (long)b.DungeonId));
+        var lootTypes = catalog.ReadMany(
+            CatalogData.Client.Types,
+            bindings.Where(b => dungeons.ContainsKey(b.DungeonId)).SelectMany(LootTypes).Select(id => (long)id)
+        );
+        foreach (var binding in bindings)
         {
-            var dungeon = catalog.Read(CatalogData.Client.Dungeons, (long)binding.DungeonId);
-            if (dungeon is null)
+            if (!dungeons.TryGetValue(binding.DungeonId, out var dungeon))
             {
                 continue;
             }
@@ -97,17 +102,9 @@ internal static class DedComplexCatalog
                 faction = (int)NpcPirateFaction.RogueDrones;
             }
             int corporation = checked((int)catalog.Require(CatalogData.Client.Factions, (long)faction).CorporationID!.Value);
-            foreach (
-                int loot in binding
-                    .GuaranteedLoot.Select(l => l.TypeId)
-                    .Concat(binding.OverseerLoot.Select(l => l.TypeId))
-                    .Concat(binding.DeadspaceModules)
-                    .Concat(binding.FactionModules)
-                    .Concat((binding.SecondaryRewards ?? []).SelectMany(r => r.Loot.Select(l => l.TypeId)))
-                    .Concat(binding.Blueprint == 0 ? [] : new[] { binding.Blueprint })
-            )
+            foreach (int loot in LootTypes(binding))
             {
-                if (catalog.Require(CatalogData.Client.Types, (long)loot).Published != 1)
+                if (!lootTypes.TryGetValue(loot, out var type) || type.Published != 1)
                 {
                     throw new InvalidDataException($"DED loot type {loot} is unavailable in the pinned build.");
                 }
@@ -145,6 +142,14 @@ internal static class DedComplexCatalog
         }
         return complexes.ToImmutableArray();
     }
+
+    private static IEnumerable<int> LootTypes(DedComplexBinding binding) =>
+        binding.GuaranteedLoot.Select(l => l.TypeId)
+            .Concat(binding.OverseerLoot.Select(l => l.TypeId))
+            .Concat(binding.DeadspaceModules)
+            .Concat(binding.FactionModules)
+            .Concat((binding.SecondaryRewards ?? []).SelectMany(r => r.Loot.Select(l => l.TypeId)))
+            .Concat(binding.Blueprint == 0 ? [] : new[] { binding.Blueprint });
 
     private static DedRoom LoadRoom(
         CatalogDbContext catalog,
@@ -191,7 +196,7 @@ internal static class DedComplexCatalog
                 );
             })
             .ToImmutableArray();
-        var objects = items
+        var visible = items
             .Values.OrderBy(o => o.ObjectID)
             .Where(o =>
                 o.TypeID is not null
@@ -201,6 +206,13 @@ internal static class DedComplexCatalog
             )
             .Select(o => (Object: o, Type: catalog.RequireItem(checked((int)o.TypeID!.Value))))
             .Where(pair => pair.Type.CategoryId is (int)InventoryCategory.Celestial or (int)InventoryCategory.Asteroid)
+            .ToArray();
+        // Object names are often unique. Fetch only the visible room's names in one indexed read.
+        var names = catalog.ReadMany(
+            CatalogData.Client.LocalizationFsdEnUs,
+            visible.Select(pair => pair.Object.ObjectNameID).OfType<long>()
+        );
+        var objects = visible
             .Select(pair =>
             {
                 var (o, type) = pair;
@@ -221,7 +233,7 @@ internal static class DedComplexCatalog
                 {
                     IsGlobal = false,
                     Solid = DungeonObjectGeometry.IsSolid(type.GroupId) && type.GroupId != MissionGateRules.AccelerationGateGroup,
-                    Name = o.ObjectNameID is long name ? catalog.Read(CatalogData.Client.LocalizationFsdEnUs, name)?.Text : null,
+                    Name = o.ObjectNameID is long name ? names.GetValueOrDefault(name)?.Text : null,
                 }.BindDungeon(catalog, o);
             })
             .ToImmutableArray();

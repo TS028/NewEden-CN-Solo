@@ -298,6 +298,70 @@ automated fixture. The catalog is authoritative for hulls, NPC dogma and graphic
 encounter compositions and reward quantities are explicit Eden policies, not a claim
 to reproduce CCP's private encounter or drop distributions.
 
+## Filament entry, cache access and conduits
+
+Entry through `AbyssalEntranceDeployment` or `AbyssalEntranceGateActivation` first changes systems and
+releases the origin bindings. The destination flight bind or `ClientIsReady` can establish the new
+ballpark. If neither arrives, the session checks the active first room after three Destiny ticks and
+sends a snapshot only if the park is still missing. The connection loop keeps ticking while waiting.
+A late empty flight bind returns its reference without replacing an existing filament room. Explicit
+`UpdateStateRequest` calls still refresh the scene. Leaving space cancels that deadline. The snapshot
+contains the pilot's ship and visible contacts. Room notifications follow the scene. The original
+filament charge, run and expiry remain in effect.
+
+Build 3662168 occasionally displayed an empty overview when the first state went out in the
+deployment response. An unconditional second snapshot could leave a stale overview even when the
+first one worked. Repeated readiness messages now leave an active scene intact. A reconnected
+participant can still recover a missing park. Deploying a cooperative trace keeps the origin scene.
+Moving between rooms keeps the flight and inventory bindings and sends position and contact changes
+on the existing ballpark. Returning to the original system sends the destination snapshot immediately.
+
+The 2,500 m activation limit measures the gap between the hull and the trace or conduit. In the
+build-3662168 fixture both conduit types have a 5,000 m radius. A 202 m radius cruiser reaches the
+activation boundary at a center distance of 7,702 m. Room ownership, the current gate ID, the
+original deadline and the hostile check still apply.
+
+In two layouts a tracking pylon's 7,500 m sphere encloses the main cache. For Abyssal tracking
+pylons and suppressors, both movement implementations and the Destiny rigid ball now treat that
+sphere as non-solid. Their target radii, damage state and field effects remain active. Caches and
+other mission structures retain their collisions. Wreck access uses the position published by the
+wreck's system, including tractor movement since the last checkpoint. Opening and transferring
+still enforce the existing range and loot rules.
+
+**Automated validation.** [Entry tests](../../tests/Eden.Protocol.Tests/Exploration/AbyssalEntryTests.cs)
+check the scene contents, serialization, cooperative deployment, readiness, early binding,
+fallback timing and cancellation. A silent entry consumes one filament and retains its deadline.
+[Interaction tests](../../tests/Eden.Protocol.Tests/Exploration/AbyssalInteractionTests.cs) cover the
+exact range boundary, a moved wreck and three-room runs with and without reconnecting.
+Both runs exercise all three current layout variants. They resolve combat through the damage
+helper, leave the pylons alive and use flight commands, inventory calls and gate activations.
+An earlier focused method filter ran the original seven cases and the three
+[ship launch cases](../../tests/Eden.Protocol.Tests/Loot/WreckTests.Launch.cs).
+All ten passed with a 24.96 s build and 18.34 s of tests. The split-stack case now checks the
+existing `OnItemChange` contract that supplies the previous quantity through `ixStackSize` alone.
+The Release server build completed in 72.18 s with zero warnings or errors. The focused Release
+filter matched 194 cases in 124.69 s, all passing. Its `FullyQualifiedName` terms were
+`Abyssal`, `WreckTests`, `Tractor`, `ShipCollisionTests`, `MissionStructureTests`, `TypedFlightTests`
+and `StaticCollisionGeometryTests`. This run used isolated fixtures and simulated time.
+
+The updated focused filter covered eight cases in `AbyssalEntryTests`,
+`AbyssalInteractionTests.PilotCanLootAllThreeRoomsAndReturnWithOrWithoutReconnect` and
+`AbyssalTests.NativeDeploymentAndReadyPublishRoomAndAbsoluteDeadlineWithoutWarmSql`.
+All eight passed in 16 s. A separate isolated run passed seven continuity checks with 15 reconnects,
+a late empty bind, an explicit state request and a decoded wire sequence in 25 s.
+
+**Live acceptance.** A GM-adjusted cruiser completed a solo Tranquil Dark run on an isolated
+build 3662168 installation during release preparation. All three rooms yielded loot and the
+origin gate returned the ship to Jita. A separate run reproduced the intermittent entry issue,
+then verified reconnect and looting while stationary after tractoring the wreck from about 16 km
+to 1,500 m. These checks exercise interaction and timing. They do not measure encounter balance.
+
+**Optional maintainer checks**
+
+- Use a solo filament in space and check that the ship, opponents and overview appear without reconnecting.
+- Leave the pylons alive, loot the cache and activate each cleared gate through the overview.
+- Reconnect inside a room and check the timer, a tractored wreck, and the return to the original system.
+
 ## Directional scanning in Abyssal Deadspace
 
 The World directional scanner checks the pilot's saved ship location and rejects

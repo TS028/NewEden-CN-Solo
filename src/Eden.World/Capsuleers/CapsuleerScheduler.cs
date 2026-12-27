@@ -191,6 +191,7 @@ internal sealed partial class CapsuleerScheduler(
             }
             _diagnosticTimestamp = sampledAt;
         }
+        PublishEcology(activity, sampledAt);
         var status = _queueStatus;
         long? oldest = _queue.NextDueTicks is { } first && first <= activity.ElapsedTicks ? first : null;
         var elapsed = clock.GetElapsedTime(started);
@@ -341,6 +342,7 @@ internal sealed partial class CapsuleerScheduler(
             foreach (int observed in presence.Read().ActiveSystems)
             {
                 LoadSystem(world, observed, null, includeRemote: false);
+                _visited.Add(observed);
             }
         }
     }
@@ -380,6 +382,10 @@ internal sealed partial class CapsuleerScheduler(
                 }
             }
         }
+        if (localShips.Count == 0 && !includeRemote)
+        {
+            return;
+        }
         var ships = localShips.ToArray();
         var pilots = world.Pilots.Where(p => Enumerable.Contains(ships, p.ActiveShipId)).Select(p => p.Id).ToHashSet();
         // A visitor slot stores the smaller reciprocal gate ID, plus a stride per visitor.
@@ -414,6 +420,10 @@ internal sealed partial class CapsuleerScheduler(
     private void Register(WorldAction world, IReadOnlyList<SavedCapsuleerAgent> agents, int? founderSystem = null)
     {
         var live = Live;
+        if (live is not null && !_range.Global && agents.Count > 0)
+        {
+            RestoreRoamingGangs(world, agents);
+        }
         foreach (var agent in agents)
         {
             long pilot = agent.PilotId;
@@ -554,7 +564,17 @@ internal sealed partial class CapsuleerScheduler(
                         var saved = Current[pilot];
                         long paused = _paused.GetValueOrDefault(pilot)?.ElapsedTicks ?? 0;
                         CapsuleerJob resumed;
-                        if (MinerWorker(pilot) is { } worker)
+                        bool fresh = !observed && !_range.Global && paused == 0 && live is not null && CanDeferFirstLoad(live, saved, system);
+                        if (fresh)
+                        {
+                            resumed = saved.Next(Math.Max(saved.DueTicks, checked(entry + TimeSpan.TicksPerSecond)), saved.Action);
+                            if (saved.Action == CapsuleerAction.Trade)
+                            {
+                                ResumedHaulers++;
+                                DockedHaulersResumedWithoutWorker++;
+                            }
+                        }
+                        else if (MinerWorker(pilot) is { } worker)
                         {
                             resumed = worker.Resume(saved, entry, paused, observed);
                         }
@@ -572,6 +592,10 @@ internal sealed partial class CapsuleerScheduler(
                             }
                         }
                         Current[pilot] = resumed;
+                        if (fresh)
+                        {
+                            live!.ObjectsChanged();
+                        }
                         _resuming.Remove(pilot);
                         _paused.Remove(pilot);
                         return resumed;
@@ -591,6 +615,10 @@ internal sealed partial class CapsuleerScheduler(
                             () => (live.CheckpointCopies, live.CheckpointCopying)
                         );
                     CapsuleerJob next;
+                    (int TypeId, long Quantity) harvest = default;
+                    bool startedDocked;
+                    long? delivery = null;
+                    FreightManifest? deliveredCargo = null;
                     live?.ObserveTrafficJob(job, system);
                     var miner = MinerWorker(pilot);
                     CapsuleerHauler? hauler = null;
@@ -609,21 +637,30 @@ internal sealed partial class CapsuleerScheduler(
                         Current[pilot] = next;
                         _completed++;
                         _completedMining++;
+                        startedDocked = miner.StartedDocked;
                         if (job.Action == CapsuleerAction.Collect && miner.CompletedCycles > cycles)
                         {
                             PaidCollections++;
+                            harvest = miner.LastHarvest;
                         }
                         destination = miner.SystemId;
                     }
                     else if ((hauler = HaulerWorker(pilot)) is not null)
                     {
                         bool wasGang = ActiveOperation(pilot);
+                        long deliveries = hauler.CompletedDeliveries;
                         next = hauler.Execute(
                             job,
                             destinyStamp,
                             background: !activity.ActiveSystems.Contains(system) && !wasGang,
                             preparedJourney: preparedJourney
                         );
+                        startedDocked = hauler.StartedDocked;
+                        if (hauler.CompletedDeliveries != deliveries)
+                        {
+                            delivery = hauler.LastDeliveredSequence;
+                            deliveredCargo = hauler.LastDeliveredCargo;
+                        }
                         _membershipDirty |= wasGang != ActiveOperation(pilot);
                         Current[pilot] = next;
                         _completed++;
@@ -655,6 +692,8 @@ internal sealed partial class CapsuleerScheduler(
                             RebaseMiningCrew(pilot, miner, observation.Pilot.SystemId);
                         }
                         mining[pilot] = observation;
+                        ObserveWork(job, system, destination, throughTicks, startedDocked, observation.Pilot.Position is not null,
+                            observation.Work, null, harvest, delivery, deliveredCargo);
                         Blocking(pilot, observation.WaitingReason);
                         if (NeedsPresentation(observation.Pilot, system, activity.ActiveSystems))
                         {
@@ -667,6 +706,8 @@ internal sealed partial class CapsuleerScheduler(
                         using var observationContext = live?.UseSystem(destination);
                         var observation = hauler.Read(includeHealth: activity.ActiveSystems.Contains(destination))!;
                         hauling[pilot] = observation;
+                        ObserveWork(job, system, destination, throughTicks, startedDocked, observation.Pilot.Position is not null,
+                            null, observation.Work, harvest, delivery, deliveredCargo);
                         Blocking(pilot, observation.Work.WaitingReason);
                         if (NeedsPresentation(observation.Pilot, system, activity.ActiveSystems))
                         {
@@ -678,6 +719,7 @@ internal sealed partial class CapsuleerScheduler(
                     {
                         PausePilot(pilot, throughTicks);
                         _running.Remove(pilot);
+                        _membershipDirty = true;
                     }
                     return next;
                 },
@@ -797,6 +839,8 @@ internal sealed partial class CapsuleerScheduler(
             _queue.Restore(_running.Select(ScheduledJob));
             return;
         }
+        int lastSystem = _locations.GetValueOrDefault(job.PilotId);
+        AddEvent(new(elapsed, job.PilotId, lastSystem, lastSystem, _observations.GetValueOrDefault(job.PilotId).Duty, CapsuleerEventKind.Failure, null));
         var failure = new CapsuleerFailureDetail(job.Action, error.GetType().Name, error.Message);
         _lastFailure = $"Pilot {job.PilotId}, {failure.Action}: {failure.ErrorType}: {failure.Message}";
         if (_locations.TryGetValue(job.PilotId, out int system))
@@ -838,22 +882,10 @@ internal sealed partial class CapsuleerScheduler(
         Reconciliations++;
         _diagnosticTimestamp = null;
         var live = Live;
+        UpdateRange(activity, live);
         if (activity.Active && policy.Enabled && live is not null && !_backgroundPilotsLoaded)
         {
-            if (!_restoredOperations)
-            {
-                WorldActionScope.Inspect(database, RestoreRoamingGangs);
-                _restoredOperations = true;
-            }
-            ClearBackgroundStarts();
-            foreach (var start in live.Economy.CapsuleerStartCandidates())
-            {
-                if (!_running.Contains(start.Pilot))
-                {
-                    QueueBackgroundStart(start.Pilot, Current.GetValueOrDefault(start.Pilot)?.DueTicks ?? start.DueTicks);
-                }
-            }
-            _backgroundPilotsLoaded = true;
+            QueueInRange(live);
         }
         foreach (int system in activity.ActiveSystems)
         {
@@ -881,7 +913,7 @@ internal sealed partial class CapsuleerScheduler(
                 Live?.CombatForSystem(state.SystemId)?.ReleaseObserverContacts(state.SystemId);
             }
         }
-        ReconcileInbound(gates, activity.ActiveSystems);
+        ReconcileInbound(gates.Where(gate => _range.Contains(gate.SourceSystemId)).ToArray(), activity.ActiveSystems);
         var running = _nextRunning;
         running.Clear();
         foreach (int system in activity.ActiveSystems)
@@ -925,10 +957,12 @@ internal sealed partial class CapsuleerScheduler(
             StartPilot(pilot, activity.ElapsedTicks);
         }
         bool goingIdle = !activity.Active && _reconciledSystems.Length > 0;
-        if (live is not null && (goingIdle || _suspended.Count > 0))
+        if (live is not null && (goingIdle || _suspended.Count > 0 || !_range.Global))
         {
-            foreach (long pilot in _registrations.Keys.Where(pilot => goingIdle || _suspended.Contains(pilot)).ToArray())
+            foreach (long pilot in _registrations.Keys
+                .Where(id => goingIdle || _suspended.Contains(id) || !_range.Contains(_locations[id])).ToArray())
             {
+                RemoveBackgroundStart(pilot);
                 ReleaseRegistration(live, pilot);
             }
         }
@@ -960,6 +994,11 @@ internal sealed partial class CapsuleerScheduler(
                 OldestDelayTicks = activity.Active ? _diagnostics.OldestDelayTicks : 0,
             }
         );
+        if (goingIdle)
+        {
+            // NextWake sleeps until the next login. Do not keep reporting the last active scene in the meantime.
+            PublishEcology(activity, clock.GetTimestamp());
+        }
     }
 
     private CapsuleerJob ScheduledJob(long pilot) =>

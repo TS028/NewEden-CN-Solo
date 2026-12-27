@@ -2,6 +2,7 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Eden.Gameplay.Combat;
 using Eden.Gameplay.Drones;
+using Eden.Gameplay.Exploration;
 using Eden.Gameplay.Flight;
 using Eden.Gameplay.Inventory;
 using Eden.Gameplay.Loot;
@@ -397,7 +398,9 @@ internal static partial class Ballpark
         {
             // Carbon Thunkers.cpp omits the free-ball fields for rigid mode. Structures
             // retain their entity slim and damage state while remaining fixed local balls.
-            var flags = DestinyBallFlags.Massive;
+            var flags = AbyssalEnvironmentRules.IsSupportPylon(npc.AnchorKind, npc.TypeId)
+                ? DestinyBallFlags.None
+                : DestinyBallFlags.Massive;
             if (npc.Role is NpcRole.MilitiaHub or NpcRole.MilitiaObjective)
             {
                 flags |= DestinyBallFlags.Global;

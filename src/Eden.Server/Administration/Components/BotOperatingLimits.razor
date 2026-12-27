@@ -10,8 +10,20 @@
                       Help="Turning this off pauses all simulated capsuleers and hides them from players.">
             <Control Context="field"><InputCheckbox id="@field.Input" @bind-Value="Form.SimulatedPilots" aria-describedby="@field.Help" /></Control>
         </SettingField>
+        <SettingField Label="AI 活动范围"
+                      Help="玩家所在星系完整运行。附近星系简化运行，范围外暂停。多名玩家的范围合并。修改后重启生效。">
+            <Control Context="field">
+                <InputSelect id="@field.Input" @bind-Value="Form.SimulationRadiusJumps" aria-describedby="@field.Help">
+                    <option value="0">仅玩家所在星系</option>
+                    <option value="1">周边 1 跳（默认）</option>
+                    <option value="2">周边 2 跳</option>
+                    <option value="3">周边 3 跳</option>
+                    <option value="-1">全局模拟</option>
+                </InputSelect>
+            </Control>
+        </SettingField>
         <SettingField Label="Run bots without players"
-                      Help="Keep background bot work and travel active while the server is running, even with nobody logged in.">
+                      Help="仅在全局模拟模式下生效。按玩家范围运行时，无人登录就暂停 AI。">
             <Control Context="field">
                 <InputCheckbox id="@field.Input" @bind-Value="Form.RunBotsWithoutPlayers" aria-describedby="@field.Help" />
             </Control>
@@ -24,7 +36,7 @@
             </Control>
         </SettingField>
         <SettingField Label="Prepare bots in unvisited systems"
-                      Help="Prepare station communities in highsec, lowsec and nullsec. Occupied systems get priority.">
+                      Help="优先准备玩家所在星系。按玩家范围运行时，只在范围内预备其他星系的 AI。">
             <Control Context="field">
                 <InputCheckbox id="@field.Input" @bind-Value="Form.PrepareUnvisitedSystems" aria-describedby="@field.Help" />
             </Control>

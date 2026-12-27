@@ -110,9 +110,19 @@ public static class AbyssalRules
         }
     }
 
-    public static void RequireConduit(SpacePosition position, SpacePosition conduit, bool hostilesRemain)
+    // Match the surface separation used by the flight controller when approaching the visible gate.
+    public static bool InActivationRange(SpacePosition position, SpacePosition target, double shipRadius, double targetRadius) =>
+        position.DistanceTo(target) <= ActivationRange + shipRadius + targetRadius;
+
+    public static void RequireConduit(
+        SpacePosition position,
+        SpacePosition conduit,
+        bool hostilesRemain,
+        double shipRadius,
+        double conduitRadius
+    )
     {
-        if (position.DistanceTo(conduit) > ActivationRange)
+        if (!InActivationRange(position, conduit, shipRadius, conduitRadius))
         {
             throw new InvalidDataException("Approach the Abyssal conduit before activating it.");
         }

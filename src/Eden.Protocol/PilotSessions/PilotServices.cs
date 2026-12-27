@@ -214,6 +214,7 @@ internal sealed class PilotServices(
                             && (
                                 flight.Moving
                                 || flight.InBallpark
+                                || flight.AwaitingAbyssalEntry
                                 || flight.SelfDestructTime is not null
                                 || flight.Pilot.SystemId == Eden.Gameplay.Exploration.DungeonPlaytestRules.SystemId
                                 || abyssalPlaytest?.IsPlaying(context) == true

@@ -1,9 +1,69 @@
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Text.Json;
 using Eden.Data.Catalog;
 using Eden.Gameplay.Mining;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eden.World.Catalog;
+
+public sealed partial class CatalogProvider
+{
+    // Keep one small projection per catalog generation. Individual belt layouts stay
+    // in the existing packed source until a miner actually visits the belt.
+    private sealed record OreIndex(int[] Types, FrozenDictionary<int, int[]> SystemsByGroup);
+
+    private static readonly CatalogDefinition<OreIndex> s_oreIndex = new(
+        "mining/belt-ore-index",
+        (catalog, _) => catalog.Definitions.BuildOreIndex()
+    );
+
+    internal int[] PreparedOreTypes() => GlobalDefinition(s_oreIndex).Types.ToArray();
+
+    internal int[] PreparedOreSystems(int groupId) =>
+        GlobalDefinition(s_oreIndex).SystemsByGroup.GetValueOrDefault(groupId)?.ToArray() ?? [];
+
+    private OreIndex BuildOreIndex()
+    {
+        var runtime = Runtime ?? throw new InvalidOperationException("Mining projection requires a prepared catalog.");
+        var source = CatalogData.Client.Asteroidcountbytypeidbeltid.Name;
+        var items = Items;
+        HashSet<int> types = [];
+        Dictionary<int, HashSet<int>> systems = [];
+        foreach (var (key, payload) in runtime.Sources.Records(source))
+        {
+            if (
+                !int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+                || runtime.Bodies.GetValueOrDefault(id) is not { GroupId: AsteroidDefinitions.BeltGroup } belt
+            )
+            {
+                continue;
+            }
+            using var counts = payload.Read<JsonDocument>(source, key);
+            foreach (var entry in counts.RootElement.EnumerateObject())
+            {
+                long count = entry.Value.ValueKind == JsonValueKind.String
+                    ? long.Parse(entry.Value.GetString()!, CultureInfo.InvariantCulture)
+                    : entry.Value.GetInt64();
+                if (count <= 0 || !int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int type))
+                {
+                    continue;
+                }
+                types.Add(type);
+                if (!items.TryGetValue(type, out var item))
+                {
+                    continue;
+                }
+                if (!systems.TryGetValue(item.GroupId, out var group))
+                {
+                    systems.Add(item.GroupId, group = []);
+                }
+                group.Add(belt.SolarSystemId);
+            }
+        }
+        return new(types.ToArray(), systems.ToFrozenDictionary(pair => pair.Key, pair => pair.Value.ToArray()));
+    }
+}
 
 public sealed partial class CatalogDbContext
 {
@@ -31,7 +91,7 @@ public sealed partial class CatalogDbContext
     // Read just the distinct populated type IDs. Belt layouts remain in the catalog.
     internal int[] PopulatedBeltOreTypes() =>
         !writable && Definitions.RuntimePrepared
-            ? PreparedOreBeltLocations().Select(location => location.OreType).Distinct().ToArray()
+            ? Definitions.PreparedOreTypes()
             : ReadPopulatedBeltOreTypes();
 
     private int[] ReadPopulatedBeltOreTypes() =>
@@ -49,30 +109,8 @@ public sealed partial class CatalogDbContext
 
     internal int[] BeltSystemsWithOreGroup(int oreGroup) =>
         !writable && Definitions.RuntimePrepared
-            ? PreparedOreBeltLocations()
-                .Where(location => FittingType(location.OreType)?.GroupId == oreGroup)
-                .Select(location => location.System)
-                .Distinct()
-                .ToArray()
+            ? Definitions.PreparedOreSystems(oreGroup)
             : ReadBeltSystemsWithOreGroup(oreGroup);
-
-    private IEnumerable<(int System, int OreType)> PreparedOreBeltLocations()
-    {
-        foreach (var (id, entries) in Records(CatalogData.Client.Asteroidcountbytypeidbeltid))
-        {
-            if (FindCelestial(id) is not { GroupId: AsteroidDefinitions.BeltGroup } belt)
-            {
-                continue;
-            }
-            foreach (var (key, count) in entries)
-            {
-                if (count > 0 && int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out int type))
-                {
-                    yield return (belt.SolarSystemId, type);
-                }
-            }
-        }
-    }
 
     private int[] ReadBeltSystemsWithOreGroup(int oreGroup) =>
         Database

@@ -237,6 +237,7 @@ internal sealed partial class AdministrationOperations
         world.SaveChanges();
         scope.Commit();
 
-        return $"已将「{pilot.Name}」的当前座驾强制切换为「{ship.Name}」（{FormatItemName(ship.TypeId)}，#{ship.Id}）。重新登录游戏即可尝试驾驶；若客户端出现异常，退出游戏后点第 9 节「紧急切回安全舰船」即可恢复。";
+        return $"已将「{pilot.Name}」的当前座驾强制切换为「{ship.Name}」（{FormatItemName(ship.TypeId)}，#{ship.Id}）。"
+            + "重新登录游戏即可尝试驾驶。若客户端出现异常，退出游戏后到「特殊舰船与超旗通行」点击「紧急切回安全舰船」即可恢复。";
     }
 }

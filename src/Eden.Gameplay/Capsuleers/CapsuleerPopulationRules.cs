@@ -20,6 +20,8 @@ public static class CapsuleerPopulationRules
 {
     public const int MaximumTrafficMultiplier = 10;
     public const int MaximumGateVisitors = 16;
+    public const int GlobalSimulation = -1;
+    public const int MaximumSimulationRadius = 3;
     public const int MaximumActivePilotCap = 1_000_000;
     public const int MaximumHomeRosterSlots = TrafficJourneyRules.HomeRosterSlots * MaximumTrafficMultiplier;
     private const int FractionPrecision = 1_000_000;
@@ -28,6 +30,11 @@ public static class CapsuleerPopulationRules
     {
         ValidateTraffic(policy.TrafficMultiplier, policy.GateVisitors);
         policy.Freight.Validate();
+        if (policy.Hypernet is null)
+        {
+            throw new InvalidDataException("AI HyperNet settings are required.");
+        }
+        policy.Hypernet.Validate();
         if (policy.CivilianTravel is null || policy.MiningRoutine is null || policy.Pve is null)
         {
             throw new InvalidDataException("Civilian travel, mining and PvE bot settings are required.");
@@ -58,6 +65,10 @@ public static class CapsuleerPopulationRules
         if (policy.RatDamageReductionPercent is < 0 or > 100)
         {
             throw new InvalidDataException("Bot rat damage reduction must be between 0 and 100 percent.");
+        }
+        if (policy.SimulationRadiusJumps is < GlobalSimulation or > MaximumSimulationRadius)
+        {
+            throw new InvalidDataException("AI simulation radius must be -1 (global) or between 0 and 3 stargate jumps.");
         }
         if (policy.ActivePilotCap is < 0 or > MaximumActivePilotCap)
         {

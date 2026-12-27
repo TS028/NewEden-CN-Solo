@@ -35,6 +35,15 @@ public sealed record ServerCheckpointPerformance(
 
 public sealed record ServerCapsuleerPerformance(CapsuleerRuntimeSummary Runtime, int MaterializedPilots);
 
+public sealed record CapsuleerLoadSample(
+    DateTimeOffset SampledAt,
+    int Due,
+    TimeSpan Delay,
+    long? NewOverruns,
+    long? NewFailures,
+    double? ActionsPerSecond
+);
+
 public sealed record ServerPerformanceSnapshot(
     DateTimeOffset SampledAt,
     ServerResourceSample Resources,
@@ -47,6 +56,7 @@ public sealed record ServerPerformanceSnapshot(
 )
 {
     public ServerCapsuleerPerformance? Capsuleers { get; init; }
+    public ImmutableArray<CapsuleerLoadSample?> CapsuleerHistory { get; init; } = [];
     public ImmutableArray<SessionFrameInterval> FrameHistory { get; init; } = [];
 }
 
@@ -65,6 +75,47 @@ internal sealed class ServerPerformanceMonitor(
     private readonly object _gate = new();
     private ServerPerformanceSnapshot? _latest;
     private long _sampleTimestamp;
+    private const int HistoryLength = 60;
+    private readonly Queue<(long Timestamp, CapsuleerLoadSample Sample)> _history = new(HistoryLength);
+
+    private ImmutableArray<CapsuleerLoadSample?> SampleLoad(
+        long timestamp,
+        DateTimeOffset now,
+        TimeSpan elapsed,
+        CapsuleerRuntimeSummary? runtime
+    )
+    {
+        if (runtime is null)
+        {
+            _history.Clear();
+            return [];
+        }
+        // Do not attribute activity during a closed panel or a counter reset to a single interval.
+        var previous = _latest?.Capsuleers?.Runtime;
+        bool adjacent = previous is not null && elapsed < SampleInterval * 2;
+        long? Delta(long value, long? prior) => adjacent && value >= prior ? value - prior : null;
+        CapsuleerLoadSample sample = new(
+            now,
+            runtime.DueJobs,
+            TimeSpan.FromTicks(runtime.OldestDelayTicks),
+            Delta(runtime.BudgetOverruns, previous?.BudgetOverruns),
+            Delta(runtime.Failures, previous?.Failures),
+            Delta(runtime.CompletedActions, previous?.CompletedActions) / elapsed.TotalSeconds
+        );
+        while (_history.TryPeek(out var oldest) && clock.GetElapsedTime(oldest.Timestamp, timestamp) >= SampleInterval * HistoryLength)
+        {
+            _history.Dequeue();
+        }
+        _history.Enqueue((timestamp, sample));
+        var slots = ImmutableArray.CreateBuilder<CapsuleerLoadSample?>(HistoryLength);
+        slots.Count = HistoryLength;
+        foreach (var item in _history)
+        {
+            int age = (int)(clock.GetElapsedTime(item.Timestamp, timestamp).Ticks / SampleInterval.Ticks);
+            slots[HistoryLength - 1 - age] = item.Sample;
+        }
+        return slots.MoveToImmutable();
+    }
 
     internal ServerPerformanceSnapshot Read()
     {
@@ -91,8 +142,10 @@ internal sealed class ServerPerformanceMonitor(
             }
             _sampleTimestamp = timestamp;
             var checkpoint = world?.LastCheckpoint;
+            var now = clock.GetUtcNow();
+            var capsuleers = readCapsuleers?.Invoke();
             _latest = new(
-                clock.GetUtcNow(),
+                now,
                 sample,
                 cpu,
                 allocations,
@@ -113,7 +166,8 @@ internal sealed class ServerPerformanceMonitor(
                 world?.LastSaveFailure is not null
             )
             {
-                Capsuleers = readCapsuleers?.Invoke(),
+                Capsuleers = capsuleers,
+                CapsuleerHistory = SampleLoad(timestamp, now, elapsed, capsuleers?.Runtime),
                 FrameHistory = frames?.Read() ?? [],
             };
             return _latest;

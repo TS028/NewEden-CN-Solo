@@ -52,6 +52,7 @@ These records preserve milestone evidence and historical observations. Dates, sc
 - [Insider tools and reward destinations, November 9, 2026](#insider-tools-and-reward-destinations-november-9-2026)
 
 - [Native Type Browser item creation, November 8, 2026](#native-type-browser-item-creation-november-8-2026)
+- [Eden GM guide and repair menu](#eden-gm-guide-and-repair-menu)
 
 - [Runtime TR destinations, November 8, 2026](#runtime-tr-destinations-november-8-2026)
 - [Direct station-to-space TR, November 8, 2026](#direct-station-to-space-tr-november-8-2026)
@@ -1548,6 +1549,30 @@ also failed at the same admission assertion on unchanged `main` at `9f1f6f51`. T
 **Live acceptance:** Not performed; agent client testing is disabled.
 
 **Optional maintainer checks:** Use Copycat's capacitor action and confirm armor and hull damage remain at their previous values.
+
+## Eden GM guide and repair menu
+
+The local administration page at `/gm` separates character tools, ship editing, travel, permissions, structures,
+special ships and market controls. Its in-game commands section explains how to enable GM access and sign in again.
+The two chat commands use the existing authenticated slash handler. If client-side aliases intercept either command,
+send `//gm` or `//gm menu` as described in [slash routing](#related-routes-authorization-and-discovery).
+
+- `/gm` sends a private `OnRemoteMessage` with `CustomInfo`. The guide escapes the ship name and filters hints by
+  session roles, ship and docking state. Reading it has no world-side effect.
+- `/gm menu` requires the existing `/heal` permission. It offers full repair or capacitor recharge on the pilot's own
+  current ship. The server maps the two native radio selections to fixed `/heal me` and `/heal me capac=1` calls.
+  It rechecks the session, location, ship, movement state and permissions before applying the choice. Closing the
+  dialog, malformed responses, repeats and responses at or beyond 60 seconds cannot perform a repair.
+
+This Eden extension uses the build 3662168 [agents dialog](agents.md) and the non-mission identity already used by
+[travel filaments](travel-filaments.md). The protocol tests cover the request and response wire format and actual
+repair effects in an isolated test world. The stock client still needs a visual check of this combination. If the
+selector does not appear, use the [original repair commands](#native-gm-repair-commands) directly.
+
+**Automated validation** includes the `GodModePage` interaction tests, `DeveloperToolsTests` command discovery and
+guide tests, `DeveloperRepairMenuTests` and the existing native repair lifecycle.
+
+**Live acceptance** remains pending for the stock game client.
 
 ## Native GM Copycat ship cloning
 

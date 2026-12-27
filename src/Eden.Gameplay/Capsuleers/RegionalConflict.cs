@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Eden.Gameplay.Capsuleers;
 
 public enum RegionalObjective
@@ -38,6 +40,8 @@ public sealed record RegionalGroup(int Id, string Name, int HomeSystemId, int Ho
 
 public sealed record RegionalRelationship(int LowerGroupId, int HigherGroupId, int Tension, long LastIncidentAt);
 
+public sealed record RegionalDistress(long CallerId, long CallerShipId, long AttackerShipId);
+
 public sealed record RegionalReport(
     int ObserverGroupId,
     int? OtherGroupId,
@@ -50,6 +54,8 @@ public sealed record RegionalReport(
     long ExpiresAt
 )
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegionalDistress? Distress { get; init; }
     public double ObservedStrength { get; init; }
 }
 
@@ -68,6 +74,8 @@ public sealed record RegionalOperation(
     long ExpiresAt
 )
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegionalDistress? Distress { get; init; }
     public int? ScreenClaimSystemId { get; init; }
     public RegionalRaidSupport? ScreenRaid { get; init; }
     public RegionalOperationStatus Status { get; init; }
@@ -107,7 +115,10 @@ public sealed record RegionalScreenObjective(
 
 public sealed record RegionalRaidSupport(int AllianceId, SovereigntyAttackObjective Source, long PilotId, long ShipId, long ModuleId);
 
-public sealed record RegionalEscortCandidate(long PilotId, long ShipId, int StationId, int[] Systems, long GateId);
+public sealed record RegionalEscortCandidate(long PilotId, long ShipId, int StationId, int[] Systems, long GateId)
+{
+    public bool MiningCargo { get; init; }
+}
 
 public sealed record RegionalEscort(RegionalOperation Operation, long ShipId, RoamingGangMember[] Guards);
 
@@ -223,11 +234,16 @@ public static class RegionalConflictRules
     public static bool NeedsReport(RegionalConflictRegion region, RegionalReport report, CapsuleerRegionalPolicy? policy = null) =>
         !region.Reports.Any(previous =>
             previous.ObserverGroupId == report.ObserverGroupId
-            && previous.ShipId == report.ShipId
+            && (previous.ShipId == report.ShipId || report.Distress is { } aid && previous.Distress?.CallerShipId == aid.CallerShipId)
             && previous.Kind == report.Kind
             && previous.SystemId == report.SystemId
             && previous.GridId == report.GridId
-            && report.SeenAt < previous.SeenAt + (policy ?? CapsuleerRegionalPolicy.Default).ReportIntervalSeconds * TimeSpan.TicksPerSecond
+            && previous.ExpiresAt > report.SeenAt
+            && (
+                previous.Distress is not null && report.Distress is not null
+                || report.SeenAt
+                    < previous.SeenAt + (policy ?? CapsuleerRegionalPolicy.Default).ReportIntervalSeconds * TimeSpan.TicksPerSecond
+            )
         );
 
     public static RegionalConflictRegion Report(
@@ -248,7 +264,10 @@ public static class RegionalConflictRules
             Revision = checked(region.Revision + 1),
             Reports = region
                 .Reports.Where(previous =>
-                    previous.ObserverGroupId != report.ObserverGroupId || previous.ShipId != report.ShipId || previous.Kind != report.Kind
+                    previous.ObserverGroupId != report.ObserverGroupId
+                    || previous.Kind != report.Kind
+                    || previous.ShipId != report.ShipId
+                        && (report.Distress is null || previous.Distress?.CallerShipId != report.Distress.CallerShipId)
                 )
                 .Prepend(report)
                 .Take(MaximumReports)
@@ -318,6 +337,60 @@ public static class RegionalConflictRules
         };
     }
 
+    // A request names one sighted hull at one grid. Moving the request invalidates the old destination.
+    public static bool CurrentRequest(RegionalConflictRegion region, RegionalOperation order, long elapsed) =>
+        order.Distress is { } aid
+        && order.ExpiresAt > elapsed
+        && !region.RecentLosses.Contains(aid.CallerShipId)
+        && !region.RecentLosses.Contains(aid.AttackerShipId)
+        && region.Reports.Any(report =>
+            report.ObserverGroupId == order.Key.GroupId
+            && report.Distress == aid
+            && report.SystemId == order.TargetSystemId
+            && report.GridId == order.TargetGridId
+            && report.SeenAt <= elapsed
+            && report.ExpiresAt > elapsed
+        );
+
+    public static bool AwaitingHelp(RegionalConflictRegion region, RegionalReport report, long elapsed) =>
+        report.Distress is { } aid
+        && report.Kind == RegionalReportKind.Attack
+        && report.SeenAt <= elapsed
+        && report.ExpiresAt > elapsed
+        && !region.RecentLosses.Contains(aid.CallerShipId)
+        && !region.RecentLosses.Contains(aid.AttackerShipId)
+        && !region.Operations.Any(order =>
+            order.Distress is { } current
+            && order.Key.GroupId == report.ObserverGroupId
+            && (current.CallerShipId == aid.CallerShipId || current.AttackerShipId == aid.AttackerShipId)
+            && (order.Status == RegionalOperationStatus.Active && order.ExpiresAt > elapsed || order.IssuedAt >= report.SeenAt)
+        );
+
+    private static int EscortRisk(RegionalConflictRegion region, RegionalEscortCandidate courier, int group, long elapsed)
+    {
+        int risk = 0;
+        foreach (var report in region.Reports)
+        {
+            if (
+                report.ObserverGroupId == group
+                && report.ExpiresAt > elapsed
+                && report.SeenAt <= elapsed
+                && courier.Systems.Contains(report.SystemId)
+            )
+            {
+                if (report.Kind is RegionalReportKind.Attack or RegionalReportKind.Loss)
+                {
+                    return 2;
+                }
+                if (report.Kind == RegionalReportKind.CombatShip && report.OtherGroupId is { } other && Rivals(region, group, other))
+                {
+                    risk = 1;
+                }
+            }
+        }
+        return risk;
+    }
+
     public static RegionalOperation? Plan(
         RegionalConflictRegion region,
         int groupId,
@@ -328,7 +401,8 @@ public static class RegionalConflictRules
         double force = double.PositiveInfinity,
         bool offensiveShift = true,
         bool screensOnly = false,
-        CapsuleerRegionalPolicy? policy = null
+        CapsuleerRegionalPolicy? policy = null,
+        bool distressOnly = false
     )
     {
         var group = region.Groups.FirstOrDefault(candidate => candidate.Id == groupId);
@@ -411,7 +485,9 @@ public static class RegionalConflictRules
                 .Reports.Where(report =>
                     routine.Defense
                     && report.ObserverGroupId == groupId
+                    && report.SeenAt <= elapsed
                     && report.ExpiresAt > elapsed
+                    && (report.Distress is null ? !distressOnly : AwaitingHelp(region, report, elapsed))
                     && (
                         report.Kind is RegionalReportKind.Attack or RegionalReportKind.Loss
                         || report.Kind == RegionalReportKind.CombatShip
@@ -421,7 +497,8 @@ public static class RegionalConflictRules
                     )
                     && !routes.Any(route => route.Screen?.GridId == report.GridId)
                 )
-                .OrderByDescending(report => report.Kind is RegionalReportKind.Attack or RegionalReportKind.Loss)
+                .OrderByDescending(report => report.Distress is not null)
+                .ThenByDescending(report => report.Kind is RegionalReportKind.Attack or RegionalReportKind.Loss)
                 .ThenByDescending(report => report.SeenAt)
         )
         {
@@ -430,7 +507,7 @@ public static class RegionalConflictRules
             );
             if (route is not null && report.GridId != 0)
             {
-                return Create(
+                var defense = Create(
                     RegionalObjective.Defend,
                     route,
                     report.PilotId,
@@ -439,12 +516,26 @@ public static class RegionalConflictRules
                         : "Responding to a witnessed attack on local pilots.",
                     report.GridId
                 );
+                return report.Distress is null
+                    ? defense
+                    : defense with
+                    {
+                        Distress = report.Distress,
+                        ExpiresAt = Math.Min(defense.ExpiresAt, report.ExpiresAt),
+                        Reason = "Responding to a local distress call.",
+                    };
             }
+        }
+        if (distressOnly)
+        {
+            return null;
         }
         var escort = routine.Escorts
             ? escorts
                 .Where(candidate => candidate.Systems.Length <= routine.OperationMaximumJumps + 1)
-                .OrderBy(candidate => candidate.PilotId)
+                .OrderByDescending(candidate => EscortRisk(region, candidate, groupId, elapsed))
+                .ThenByDescending(candidate => candidate.MiningCargo)
+                .ThenBy(candidate => candidate.PilotId)
                 .FirstOrDefault()
             : null;
         if (escort is not null)
@@ -499,8 +590,14 @@ public static class RegionalConflictRules
                 grid => grid.Key,
                 grid => grid.Sum(report => report.ObservedStrength > 0 ? report.ObservedStrength : UnknownCombatShipStrength)
             );
-        var freight = reports
-            .Where(report => routine.Interceptions && report.Kind == RegionalReportKind.Freight && report.GridId != 0)
+        var exposed = reports
+            .Where(report =>
+                report.GridId != 0
+                && (
+                    routine.Interceptions && report.Kind == RegionalReportKind.Freight
+                    || routine.Raids && report.Kind == RegionalReportKind.Mining
+                )
+            )
             .Select(report =>
                 (
                     Report: report,
@@ -511,18 +608,23 @@ public static class RegionalConflictRules
             .Select(pair => (pair.Report, pair.Route, Opposition: opposition.GetValueOrDefault((pair.Report.SystemId, pair.Report.GridId))))
             .Where(pair => pair.Opposition <= force)
             .OrderBy(pair => pair.Opposition)
+            .ThenByDescending(pair => pair.Report.Kind == RegionalReportKind.Freight)
             .ThenBy(pair => pair.Route!.Systems.Length)
             .ThenByDescending(pair => pair.Report.SeenAt)
             .FirstOrDefault();
-        if (freight.Route is not null)
+        if (exposed.Route is not null)
         {
+            bool mine = exposed.Report.Kind == RegionalReportKind.Mining;
             return Create(
-                RegionalObjective.Intercept,
-                freight.Route,
-                freight.Report.PilotId,
-                "Intercepting recently observed rival freight traffic.",
-                freight.Report.GridId
-            );
+                mine ? RegionalObjective.Raid : RegionalObjective.Intercept,
+                exposed.Route,
+                exposed.Report.PilotId,
+                mine ? "Raiding a recently observed rival mining crew." : "Intercepting recently observed rival freight traffic.",
+                exposed.Report.GridId
+            ) with
+            {
+                ExpiresAt = mine ? Math.Min(expiresAt, exposed.Report.ExpiresAt) : expiresAt,
+            };
         }
         var objective =
             routine.Interceptions && (!routine.Raids || group.NextSequence % 2 == 0) ? RegionalObjective.Intercept : RegionalObjective.Raid;

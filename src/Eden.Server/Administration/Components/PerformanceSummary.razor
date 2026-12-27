@@ -25,6 +25,10 @@
         <p class="muted">Estimated .NET heap usage.</p>
     </section>
 </div>
+@if (Snapshot.Capsuleers is { } bots)
+{
+    <CapsuleerLoad Runtime="bots.Runtime" History="Snapshot.CapsuleerHistory" />
+}
 <FramePerformance History="Snapshot.FrameHistory" />
 <div class="grid performance-detail">
     <section class="card">

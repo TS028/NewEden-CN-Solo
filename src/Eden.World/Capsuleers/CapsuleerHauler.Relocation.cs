@@ -38,7 +38,7 @@ internal sealed partial class CapsuleerHauler
             {
                 return false;
             }
-            CapsuleerFreight.Deliver(world, pilotId, Pilot.ShipId, Pilot.StationId, freight);
+            DeliverFreight(world, freight);
             _work = Work with { Freight = null };
         }
         if (CapsuleerCorporations.StartRelocation(world, _operation.Catalog, Pilot, Now, avoided) is not { } route)

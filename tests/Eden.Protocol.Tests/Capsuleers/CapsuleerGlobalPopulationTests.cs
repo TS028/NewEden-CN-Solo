@@ -521,7 +521,12 @@ public sealed class CapsuleerGlobalPopulationTests
         const int destination = 30000142;
         const int elsewhere = 30000144;
         using CapsuleerHaulerTests.Fixture f = new(legacyFounders: false, isolateRoute: true);
-        Restart(f, new(Miners: false, TrafficMultiplier: 2, GateVisitors: 0) { RunWithoutPlayers = false });
+        // This regression intentionally observes a disconnected third system while global traffic runs.
+        Restart(f, new(Miners: false, TrafficMultiplier: 2, GateVisitors: 0)
+        {
+            RunWithoutPlayers = false,
+            SimulationRadiusJumps = CapsuleerPopulationRules.GlobalSimulation,
+        });
         long pilot;
         long ship;
         using (WorldDbContext saved = new(f.Database.Path))

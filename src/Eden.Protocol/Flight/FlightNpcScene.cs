@@ -84,6 +84,21 @@ internal sealed class FlightNpcScene(
             {
                 continue;
             }
+            if (previous?.SandboxBeacon?.Id != npc.SandboxBeacon?.Id)
+            {
+                if (previous?.SandboxBeacon is { } oldBeacon)
+                {
+                    update(new DestinyCommand.RemoveBall(oldBeacon.Id, false));
+                }
+                if (npc.SandboxBeacon is { } beacon)
+                {
+                    AddSandboxField(beacon);
+                }
+            }
+            if (previous is null && npc.SandboxJumpIn)
+            {
+                update(new DestinyCommand.SpecialEffect(npc.Id, null, null, null, null, "effects.JumpDriveIn", false, true, false));
+            }
             bool warpChanged = previous is not null && NpcWarpChanged(previous, npc);
             if (previous?.Activity != npc.Activity)
             {
@@ -156,7 +171,7 @@ internal sealed class FlightNpcScene(
                 }
                 if (npc.Weapon is { } started)
                 {
-                    NpcWeaponEffect(npc.Id, started, true);
+                    NpcWeaponEffect(npc.Id, started, true, current);
                 }
             }
             if (
@@ -169,7 +184,8 @@ internal sealed class FlightNpcScene(
                 )
             )
             {
-                NotifyHealth(npc.Health);
+                // ReplaceContacts below publishes the whole refresh at once.
+                SendHealth(npc.Health);
             }
         }
         ReplaceContacts(current);
@@ -179,6 +195,10 @@ internal sealed class FlightNpcScene(
     {
         foreach (var departed in Contacts.ExceptBy(current.Select(n => n.Id), n => n.Id))
         {
+            if (departed.SandboxBeacon is { } beacon)
+            {
+                update(new DestinyCommand.RemoveBall(beacon.Id, false));
+            }
             if (departed.Activity is { } activity)
             {
                 update(NpcActivityWire.Effect(activity, false));
@@ -189,7 +209,7 @@ internal sealed class FlightNpcScene(
             }
             if (departed.Weapon is { } weapon)
             {
-                NpcWeaponEffect(departed.Id, weapon, false);
+                NpcWeaponEffect(departed.Id, weapon, false, current);
             }
             if (departed.Warp is not null)
             {
@@ -248,8 +268,63 @@ internal sealed class FlightNpcScene(
         || previous?.SpeedFraction != current?.SpeedFraction
         || previous?.Destination != current?.Destination;
 
-    private void NpcWeaponEffect(long npcId, NpcWeaponContact weapon, bool active)
+    private NpcContact? FindContact(IReadOnlyList<NpcContact> scene, long id)
     {
+        // Indices describe the previous frame. New spawns, deaths or reordering can shift a contact.
+        if (_contactIndices.TryGetValue(id, out int index) && index < scene.Count && scene[index].Id == id)
+        {
+            return scene[index];
+        }
+        for (int i = 0; i < scene.Count; i++)
+        {
+            if (scene[i].Id == id)
+            {
+                return scene[i];
+            }
+        }
+        return null;
+    }
+
+    // Sandbox salvos are visual-only balls. No missile, module or pilot is registered in the world.
+    private void SandboxMissile(long id, NpcWeaponContact weapon, bool active, IReadOnlyList<NpcContact> scene)
+    {
+        if (!active)
+        {
+            update(new DestinyCommand.RemoveBall(weapon.MissileId, scene.Count > 0));
+            return;
+        }
+        var source = FindContact(scene, id);
+        var target = FindContact(scene, weapon.TargetId);
+        if (source is null || target is null)
+        {
+            return;
+        }
+        int stamp = space.Stamp(clock);
+        double distance = source.Position.DistanceTo(target.Position);
+        float speed = (float)Math.Clamp(distance * 1000 / Math.Max(weapon.Duration, 500), 2000, 60_000);
+        MissileDrive drive = new(100, 1, speed, 1, Math.Max(1000, weapon.Duration));
+        var direction = distance > 0 ? (target.Position - source.Position).Unit : new SpacePosition(1, 0, 0);
+        MissileFlight flight = MissileFlightRules.Launch(
+            drive,
+            new(source.Position, source.Navigation?.Velocity ?? SpacePosition.Zero, source.MaxSpeed, direction),
+            new(target.Position, target.Navigation?.Velocity ?? SpacePosition.Zero, target.Radius),
+            aimed: true
+        );
+        MissileContact missile = new(
+            weapon.MissileId, weapon.ChargeTypeId, weapon.ChargeGroupId, source.SystemId, source.CorporationId,
+            source.Id, [], target.Id, target.Radius, source.CorporationId, stamp, flight
+        );
+        update(new DestinyCommand.AddBalls(Ballpark.AddMissiles([missile], stamp)));
+    }
+
+    private void NpcWeaponEffect(long npcId, NpcWeaponContact weapon, bool active, IReadOnlyList<NpcContact>? scene = null)
+    {
+        if (weapon.Visual == NpcWeaponVisual.Missile)
+        {
+            SandboxMissile(npcId, weapon, active, scene ?? Contacts);
+            update(new DestinyCommand.AttackIndicator(npcId, npcId, weapon.TargetId, active));
+            return;
+        }
         if (weapon.TurretTypeId <= 0)
         {
             update(new DestinyCommand.AttackIndicator(npcId, npcId, weapon.TargetId, active));
@@ -262,8 +337,15 @@ internal sealed class FlightNpcScene(
                 weapon.TurretTypeId,
                 weapon.TargetId,
                 null,
-                "effects.Laser",
-                true,
+                weapon.Visual switch
+                {
+                    NpcWeaponVisual.ArmorTransfer => "effects.RemoteArmourRepair",
+                    NpcWeaponVisual.ShieldTransfer => "effects.ShieldTransfer",
+                    NpcWeaponVisual.Projectile => "effects.ProjectileFired",
+                    NpcWeaponVisual.Disintegrator => "effects.TriglavianBeam",
+                    _ => "effects.Laser",
+                },
+                weapon.Visual is not (NpcWeaponVisual.ArmorTransfer or NpcWeaponVisual.ShieldTransfer),
                 active,
                 active,
                 weapon.Duration,
@@ -294,8 +376,11 @@ internal sealed class FlightNpcScene(
         {
             _contacts = _contacts.SetItem(index, _contacts[index] with { Health = current });
         }
-        update(new DestinyCommand.OnDamageStateChange(current.ShipId, current.DamageState()));
+        SendHealth(current);
     }
+
+    private void SendHealth(ShipHealth current) =>
+        update(new DestinyCommand.OnDamageStateChange(current.ShipId, current.DamageState()));
 
     internal void StopNpcWeapons(long destroyed)
     {
@@ -306,8 +391,18 @@ internal sealed class FlightNpcScene(
         _contacts = _contacts.Select(n => n.Weapon?.TargetId == destroyed ? n with { Weapon = null } : n).ToImmutableList();
     }
 
+    private void AddSandboxField(StaticSpaceObject beacon) =>
+        update(new DestinyCommand.AddBalls(Ballpark.AddObjects([beacon], space.Stamp(clock))));
+
     internal void Replay()
     {
+        foreach (var npc in Contacts)
+        {
+            if (npc.SandboxBeacon is { } beacon)
+            {
+                AddSandboxField(beacon);
+            }
+        }
         foreach (var npc in Contacts.Where(n => n.Weapon is not null))
         {
             NpcWeaponEffect(npc.Id, npc.Weapon!, true);

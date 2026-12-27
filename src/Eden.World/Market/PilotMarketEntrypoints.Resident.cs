@@ -292,10 +292,11 @@ internal sealed partial class PilotMarketStore
         // Ship.StationId still identifies the last NPC station while docked at an Upwell structure.
         var localStation = pilot.ActiveShip is { Position: null, StructureId: null } ? Station(catalog, pilot.ActiveShip.StationId) : null;
         int stationId = localStation?.Id ?? 0;
-        if (localStation is not null && HasMarket(catalog, localStation))
+        bool seededLocal = localStation is not null && HasMarket(catalog, localStation);
+        if (seededLocal)
         {
             using var seed = Eden.Infrastructure.Diagnostics.SessionPerformance.Phase("market.seedLocal");
-            Seed(world, catalog, localStation, typeId, includeDemand: scope is null);
+            Seed(world, catalog, localStation!, typeId, includeDemand: scope is null);
         }
         int system = MarketSystem(world, catalog, pilot.ActiveShip);
         int region = catalog.RequireSystem(system).RegionId;
@@ -318,7 +319,7 @@ internal sealed partial class PilotMarketStore
             var hub = RegionalMarketCatalog.Read(catalog).Hubs.GetValueOrDefault(region);
             foreach (int known in knownStations.Append(hub?.Station.Id ?? stationId).Distinct().Where(id => id != 0 && id != stationId))
             {
-                SeedInstitutional(world, catalog, catalog.RequireStation(known));
+                SeedInstitutional(world, catalog, catalog.RequireStation(known), typeId);
                 regional.Advance(world, catalog, region, known, Now, typeId, includeDemand: scope is null);
             }
         }
@@ -338,15 +339,21 @@ internal sealed partial class PilotMarketStore
             null => query,
             _ => throw new ArgumentOutOfRangeException(nameof(scope)),
         };
-        Refresh(world, query);
+        // SeedInstitutional already refreshed the local station. For wider reads use
+        // resident snapshots, materializing only the orders that need replenishment.
+        if (!(seededLocal && scope == MarketScope.Station && (progressive || kind == NpcMarketKind.Institutional)))
+        {
+            Refresh(world, query, snapshots: world.RegionalOrders(region, typeId).Where(InScope));
+        }
         using var select = Eden.Infrastructure.Diagnostics.SessionPerformance.Phase("market.selectOrders");
-        long cutoff = clock.GetUtcNow().AddDays(-MarketDefinitions.NpcOrderDays).UtcDateTime.ToFileTimeUtc();
-        var npcOrders = world
-            .RegionalOrders(region, typeId)
+        long now = Now;
+        long cutoff = now - TimeSpan.FromDays(MarketDefinitions.NpcOrderDays).Ticks;
+        var candidates = scope == MarketScope.Station ? world.StationMarketOrders(stationId, typeId) : world.RegionalOrders(region, typeId);
+        var npcOrders = candidates
             .Where(o =>
                 o.Remaining > 0
                 && o.Issued > cutoff
-                && o.Issued + (long)o.DurationDays * TimeSpan.TicksPerDay > Now
+                && o.Issued + (long)o.DurationDays * TimeSpan.TicksPerDay > now
                 && (progressive ? o.Kind is NpcMarketKind.Regional or NpcMarketKind.Institutional : o.Kind == kind)
                 && InScope(o)
             );
@@ -378,7 +385,7 @@ internal sealed partial class PilotMarketStore
             .Where(o =>
                 o.RegionId == region
                 && o.Status == PersonalOrderStatus.Open
-                && o.Expires > Now
+                && o.Expires > now
                 && o.StationId < StructureRules.FirstStructureId
             );
         if (typeId.HasValue)
@@ -394,7 +401,7 @@ internal sealed partial class PilotMarketStore
         };
         var personalRows = personal.ToArray();
         IEnumerable<MarketOrder> combined = result.Concat(personalRows.Select(o => o.Snapshot()));
-        if (scope.HasValue)
+        if (scope.HasValue && personalRows.Length > 0)
         {
             combined = BestAskPerType(combined, static order => (order.TypeId, order.PriceCents, order.Id));
         }

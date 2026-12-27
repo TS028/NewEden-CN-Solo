@@ -25,6 +25,9 @@ internal sealed partial class CapsuleerHauler
                 !database.Settings.Capsuleers.RegionalConflicts
                 || current?.Status != RegionalOperationStatus.Active
                 || Work.ActiveTicks >= order.ExpiresAt
+                || order.Distress is not null
+                    && (!database.Settings.Capsuleers.RegionalRoutine.Defense
+                        || Live is not { } live || !RegionalConflictStore.CurrentRequest(live, order, Work.ActiveTicks))
                 || order.Objective == RegionalObjective.Screen
                     && gang.Phase != RoamingGangPhase.Returning
                     && !RegionalScreenContinues(order)
@@ -61,7 +64,12 @@ internal sealed partial class CapsuleerHauler
             : Live?.Economy.Read(world => RegionalConflictStore.CanContinueScreen(world, entosis, order, alliance, now)) == true;
     }
 
-    private RegionalOperation? PlanRegional(ref CapsuleerTrafficRoute route, IReadOnlyList<RoamingGangMember> members, bool screensOnly)
+    private RegionalOperation? PlanRegional(
+        ref CapsuleerTrafficRoute route,
+        IReadOnlyList<RoamingGangMember> members,
+        bool screensOnly,
+        bool distressOnly
+    )
     {
         if (!database.Settings.Capsuleers.RegionalConflicts || Live is not { } live)
         {
@@ -78,7 +86,8 @@ internal sealed partial class CapsuleerHauler
             members.Sum(member => PvpTactics.Threat(member.Hull)),
             entosis: entosis,
             screensOnly: screensOnly,
-            raidSupport: Pilot.Identity.AllianceId.HasValue && CanLaunchOffensiveFleet
+            raidSupport: Pilot.Identity.AllianceId.HasValue && CanLaunchOffensiveFleet,
+            distressOnly: distressOnly
         );
         if (operation is not null)
         {

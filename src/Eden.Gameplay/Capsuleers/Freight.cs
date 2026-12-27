@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Eden.Gameplay.Configuration;
 using Eden.Gameplay.Inventory;
 
@@ -35,7 +36,13 @@ public sealed record FreightItem(int TypeId, int Quantity);
 
 public sealed record FreightStack(long ItemId, int TypeId, int Quantity);
 
-public sealed record FreightManifest(long Sequence, int Destination, FreightStack[] Stacks);
+public sealed record MiningConsignment(long MinerId, int OriginStation, long RecipientId);
+
+public sealed record FreightManifest(long Sequence, int Destination, FreightStack[] Stacks)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MiningConsignment? MiningCargo { get; init; }
+}
 
 public sealed record FreightCommodity(int TypeId, double Volume, double UnitValue);
 

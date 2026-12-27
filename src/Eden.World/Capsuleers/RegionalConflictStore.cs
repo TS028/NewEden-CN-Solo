@@ -52,7 +52,7 @@ internal static class RegionalConflictStore
         CapsuleerOperation action,
         WorldDatabase database,
         DockedPilot pilot,
-        CapsuleerDefenseState? state,
+        long attackerShipId,
         long grid,
         long elapsed
     )
@@ -60,29 +60,70 @@ internal static class RegionalConflictStore
         if (
             !database.Settings.Capsuleers.RegionalConflicts
             || LiveWorld.Find(database.Path) is not { } live
-            || state is null
-            || live.Economy.ActivePilot(state.TargetId) is not { } attacker
+            || attackerShipId <= 0
+            || pilot.Position is not { } position
+            || live.Economy.ActivePilot(attackerShipId) is not { } attacker
+            || attacker == pilot.PilotId
             || HomeFor(live, database.Catalog, pilot.PilotId) is not { } home
         )
         {
             return;
         }
+        // A civilian's navigation target can be the next gate, many AU from the actual attack.
+        // Report a reachable, nearby grid only. Never send defenders to a remote destination by inference.
+        long anchor = SystemObjects
+            .Geometry(action.Catalog, pilot.SystemId)
+            .Where(body => body.GroupId == AsteroidDefinitions.BeltGroup || body.DestinationGateId is not null)
+            .Where(body => body.Position.DistanceTo(position) <= PatrolRules.PursuitMeters)
+            .OrderByDescending(body => body.Id == grid)
+            .ThenBy(body => body.Position.DistanceTo(position))
+            .Select(body => body.Id)
+            .FirstOrDefault();
+        var routine = database.Settings.Capsuleers.RegionalRoutine;
         var report = new RegionalReport(
             home.GroupId,
             GroupForPilot(live, database.Catalog, attacker),
             attacker,
-            state.TargetId,
+            attackerShipId,
             pilot.SystemId,
-            grid,
+            anchor,
             RegionalReportKind.Attack,
             elapsed,
-            database.Settings.Capsuleers.RegionalRoutine.ReportExpiresAt(elapsed)
-        );
+            routine.ReportExpiresAt(elapsed)
+        )
+        {
+            Distress = anchor != 0 && routine.Defense && live.CapsuleerWithinRange(pilot.SystemId)
+                ? new(pilot.PilotId, pilot.ShipId, attackerShipId)
+                : null,
+        };
         if (NeedsReport(database, home.SystemId, report))
         {
             Report(action.World, action.Catalog, home, report);
         }
     }
+
+    internal static bool HasDistress(LiveWorld live, CatalogProvider catalog, int system, long elapsed)
+    {
+        if (!catalog.Systems.TryGetValue(system, out var source)
+            || live.Economy.Peek<SavedRegionalConflict>(source.RegionId)?.State is not { } region)
+        {
+            return false;
+        }
+        foreach (var report in region.Reports)
+        {
+            if (report.ObserverGroupId == source.ConstellationId && report.Distress is not null
+                && live.CapsuleerWithinRange(report.SystemId) && RegionalConflictRules.AwaitingHelp(region, report, elapsed))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool CurrentRequest(LiveWorld live, RegionalOperation order, long elapsed) =>
+        live.CapsuleerWithinRange(order.TargetSystemId)
+        && live.Economy.Peek<SavedRegionalConflict>(order.Key.RegionId)?.State is { } region
+        && RegionalConflictRules.CurrentRequest(region, order, elapsed);
 
     internal static int? GroupForPilot(LiveWorld live, CatalogProvider catalog, long pilot)
     {
@@ -118,6 +159,20 @@ internal static class RegionalConflictStore
         return region;
     }
 
+    internal static long EscortArrivalGate(CatalogProvider catalog, int[] systems)
+    {
+        if (systems.Length < 2)
+        {
+            return 0;
+        }
+        // Match the outgoing gate chosen by CapsuleerTrafficFlight.Target, even on parallel links.
+        var departure = catalog.GatesInSystem(systems[^2]).Where(gate => gate.DestinationSystemId == systems[^1]).MinBy(gate => gate.Id);
+        return departure is not null
+            && catalog.GatesInSystem(systems[^1]).Any(gate => gate.Id == departure.DestinationId && gate.DestinationId == departure.Id)
+            ? departure.DestinationId
+            : 0;
+    }
+
     internal static RegionalOperation? Plan(
         WorldAction world,
         CatalogDbContext catalog,
@@ -129,14 +184,15 @@ internal static class RegionalConflictStore
         double force = double.PositiveInfinity,
         PilotEntosisStore? entosis = null,
         bool screensOnly = false,
-        bool raidSupport = false
+        bool raidSupport = false,
+        bool distressOnly = false
     )
     {
         var policy = world.Settings.Capsuleers;
         var routine = policy.RegionalRoutine;
         var source = catalog.RequireSystem(catalog.RequireStation(station).SolarSystemId);
         List<RegionalRoute> routes = [];
-        if (routine.SovereigntyScreens && leader?.Identity.AllianceId is int allianceId && entosis is not null)
+        if (!distressOnly && routine.SovereigntyScreens && leader?.Identity.AllianceId is int allianceId && entosis is not null)
         {
             routes.AddRange(
                 ScreenRoutes(world, catalog, entosis, allianceId, station, (HullClass)leader.ShipGroupId, elapsed, now, raidSupport)
@@ -169,6 +225,10 @@ internal static class RegionalConflictStore
         int? alliance = leader?.Identity.AllianceId;
         foreach (var journey in journeys.Prepend(new(station, station, [source.Id])))
         {
+            if (!journey.Systems.All(live.CapsuleerWithinRange))
+            {
+                continue;
+            }
             int target = journey.Systems[^1];
             var targetSystem = catalog.RequireSystem(target);
             var claim = alliance is not null ? world.Set<SavedSovereigntyClaim>().Find(target) : null;
@@ -214,6 +274,60 @@ internal static class RegionalConflictStore
         {
             region = RegionalConflictRules.Compete(region, source.ConstellationId, rival);
         }
+        // A witnessed attack can occur on a transit gate or belt with no station at the far end.
+        // The wing flies a round trip from its own station. Never offer these routes to raids or patrols.
+        List<RegionalRoute>? relief = null;
+        if (routine.Defense && routine.DefenseMaximumJumps > 0 && leader is not null)
+        {
+            foreach (var report in region.Reports)
+            {
+                int target = report.SystemId;
+                if (
+                    report.ObserverGroupId != source.ConstellationId
+                    || target == source.Id
+                    || !RegionalConflictRules.AwaitingHelp(region, report, elapsed)
+                    || !live.CapsuleerWithinRange(target)
+                    || !catalog.Definitions.Systems.TryGetValue(target, out var system)
+                    || catalog.Definitions.StationsInSystem(target).Length != 0
+                    || relief?.Any(route => route.Screen is null && route.SystemId == target) == true
+                )
+                {
+                    continue;
+                }
+                var path = CapsuleerTrafficRoutes.ToClaimSystem(
+                    catalog, station, target, (HullClass)leader.ShipGroupId, FrozenSet<int>.Empty, routine.DefenseMaximumJumps, policy
+                );
+                if (
+                    path is null
+                    || !path.Systems.All(id =>
+                        live.CapsuleerWithinRange(id)
+                        && policy.CanWork(catalog.Definitions, id)
+                        && CapsuleerTrafficRoutes.IsRoamingSpace(catalog.Definitions, id)
+                    )
+                    || !SystemObjects.Geometry(catalog, target).Any(body =>
+                        body.Id == report.GridId && (body.DestinationGateId is not null || body.GroupId == AsteroidDefinitions.BeltGroup)
+                    )
+                )
+                {
+                    continue;
+                }
+                long arrival = EscortArrivalGate(catalog.Definitions, path.Systems);
+                if (arrival != 0)
+                {
+                    (relief ??= [.. routes]).Add(new(system.ConstellationId, station, target, path.Systems, arrival, 0));
+                }
+            }
+        }
+        if (distressOnly || relief is not null)
+        {
+            var response = RegionalConflictRules.Plan(
+                region, source.ConstellationId, relief ?? routes, [], elapsed, policy.RegionalOperationsPerGroup, policy: routine, distressOnly: true
+            );
+            if (response is not null || distressOnly)
+            {
+                return response;
+            }
+        }
         bool escortEnabled = routine.Escorts && routine.OperationMaximumJumps > 0;
         var localCouriers = escortEnabled
             ? world
@@ -245,7 +359,9 @@ internal static class RegionalConflictStore
                 && trip.SourceStationId == station
                 && trip.Systems.Length > 1
                 && trip.Systems.Length <= routine.OperationMaximumJumps + 1
-                && trip.Systems.All(system => CapsuleerTrafficRoutes.IsRoamingSpace(catalog.Definitions, system))
+                && trip.Systems.All(system =>
+                    live.CapsuleerWithinRange(system) && CapsuleerTrafficRoutes.IsRoamingSpace(catalog.Definitions, system)
+                )
             )
             .Where(checkpoint =>
                 (
@@ -262,12 +378,12 @@ internal static class RegionalConflictStore
                 checkpoint.Work.ShipId,
                 checkpoint.Work.Journey!.DestinationStationId,
                 checkpoint.Work.Journey.Systems,
-                catalog
-                    .Definitions.GatesInSystem(checkpoint.Work.Journey.Systems[^1])
-                    .OrderBy(gate => gate.Id)
-                    .Select(gate => (long)gate.Id)
-                    .FirstOrDefault()
-            ))
+                EscortArrivalGate(catalog.Definitions, checkpoint.Work.Journey.Systems)
+            )
+            {
+                MiningCargo = checkpoint.Work.Freight?.MiningCargo is not null,
+            })
+            .Where(candidate => candidate.GateId != 0)
             .ToArray();
         world.Set<SavedRegionalConflict>().Find(source.RegionId)!.State = region;
         bool offensiveShift = true;
@@ -509,11 +625,12 @@ internal static class RegionalConflictStore
         {
             region = RegionalConflictRules.Compete(region, report.ObserverGroupId, other);
         }
-        world.Set<SavedRegionalConflict>().Find(region.RegionId)!.State = RegionalConflictRules.Report(
-            region,
-            report,
-            world.Settings.Capsuleers.RegionalRoutine
-        );
+        var updated = RegionalConflictRules.Report(region, report, world.Settings.Capsuleers.RegionalRoutine);
+        world.Set<SavedRegionalConflict>().Find(region.RegionId)!.State = updated;
+        if (updated != region && report.Distress is { } request && LiveWorld.Find(world.WorldPath) is { } live)
+        {
+            world.AfterCommit(() => live.RecordDistress(request.CallerId, report.SystemId, report.SeenAt));
+        }
     }
 
     internal static void Loss(
@@ -567,6 +684,14 @@ internal static class RegionalConflictStore
             int? attackerGroup =
                 attackerHome is not null && catalog.RequireSystem(attackerHome.SystemId).RegionId == regionId ? attackerHome.GroupId : null;
             var region = RegionalConflictRules.Loss(row.State, victimGroup, attackerGroup, ship, elapsed, routine);
+            foreach (var order in region.Operations)
+            {
+                if (order.Status == RegionalOperationStatus.Active && order.Distress is { } call
+                    && (call.CallerShipId == ship || call.AttackerShipId == ship))
+                {
+                    region = RegionalConflictRules.Finish(region, order.Key, false, "A reported ship was destroyed.");
+                }
+            }
             foreach (
                 var escort in region.Operations.Where(operation =>
                     operation.Status == RegionalOperationStatus.Active
@@ -609,7 +734,15 @@ internal static class RegionalConflictStore
         {
             return false;
         }
-        var region = LiveWorld.Find(database.Path)?.Economy.Peek<SavedRegionalConflict>(operation.Key.RegionId)?.State;
+        var live = LiveWorld.Find(database.Path);
+        if (operation.Distress is { } call)
+        {
+            return contact.PilotId == operation.TargetPilotId
+                && contact.ShipId == call.AttackerShipId
+                && live is not null
+                && CurrentRequest(live, operation, elapsed);
+        }
+        var region = live?.Economy.Peek<SavedRegionalConflict>(operation.Key.RegionId)?.State;
         bool reportedAttacker =
             region?.Reports.Any(report =>
                 report.ObserverGroupId == operation.Key.GroupId

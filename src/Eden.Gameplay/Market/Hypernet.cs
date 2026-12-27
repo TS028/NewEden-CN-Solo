@@ -105,6 +105,7 @@ public interface IHypernetMaintenance
 {
     long NextExpiry { get; }
     void Expire();
+    int Simulate();
 }
 
 public sealed class HypernetRejected(string reason) : Exception(reason);

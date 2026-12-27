@@ -35,6 +35,11 @@ public static class AbyssalEnvironmentRules
     private const int FieldsPerRun = 32;
     private const int FieldsPerRoom = 8;
 
+    // A pylon's 7.5 km range ball can enclose the cache. Keep its target radius and field
+    // effects, but do not let the field envelope push ships away from the wreck.
+    public static bool IsSupportPylon(NpcAnchorKind anchor, int typeId) =>
+        anchor == NpcAnchorKind.Abyssal && typeId is ShortTracking or MediumTracking or ShortSuppressor or MediumSuppressor;
+
     // Stable Eden layouts and strength selection; CCP's private generation probabilities are unavailable.
     public static int Penalty(int tier, int seed) => (tier < 4 ? 30 : 50) + (seed % 2) * 20;
 

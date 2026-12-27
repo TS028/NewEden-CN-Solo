@@ -15,6 +15,7 @@ internal enum SettingsActivity
     Economy,
     Environment,
     PlayerBots,
+    Hypernet,
     Advanced,
 }
 
