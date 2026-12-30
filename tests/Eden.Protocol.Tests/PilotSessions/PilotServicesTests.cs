@@ -596,7 +596,8 @@ public sealed class PilotServicesTests
     public async Task UnavailableWarpDestinationShowsTextAndLeavesTheShipInPlace()
     {
         using TestWorld world = new(liveWorld: true);
-        var position = new SpacePosition(1_000_000, 0, 0);
+        // Start outside the fixture moon (radius 1,620,000 m) so login collision correction cannot move the ship.
+        var position = new SpacePosition(2_000_000, 0, 0);
         var pilot = world.Store.FindPilot(1000001)!;
         world.Store.SetPosition(pilot.ShipId, position);
         var packets = await ExchangeAsync(

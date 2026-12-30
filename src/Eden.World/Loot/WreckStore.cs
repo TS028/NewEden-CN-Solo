@@ -383,6 +383,10 @@ internal sealed partial class WreckStore(WorldDatabase database, IPilotCombatPre
         {
             return resident.Economy.Inspect(world =>
             {
+                if (Eden.World.Flight.PilotCapitalTravelStore.Tractor(world, wreckId) is { } unit)
+                {
+                    return Eden.World.Flight.PilotCapitalTravelStore.ReadTractor(world, catalog, pilotId, unit, now);
+                }
                 if (PlanetaryOrbitStore.Skyhook(world, wreckId) is not null)
                 {
                     return PlanetaryInventory(world, catalog, pilotId, wreckId, now);

@@ -48,6 +48,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 | [Abyssal Deadspace](protocol/abyssal.md) | Filaments, pocket timers, room encounters, ship loss, recovery and [directional scanning](protocol/abyssal.md#directional-scanning-in-abyssal-deadspace). |
 | [Mining, industry and markets](protocol/industry.md) | Resource gathering, manufacturing, science, reactions and market supply. |
 | [Planetary industry](protocol/planetary.md) | Colonies, extraction, factories and orbital cargo. |
+| [Deploying items from a ship](protocol/mobile-deployables.md) | Ship launch routing, mobile tractors and utilities. |
 | [Player Upwell structures](protocol/structures.md) | Anchoring, docking, services, moon extraction, combat and asset safety. |
 | [Faction Warfare](protocol/faction-warfare.md) | Enlistment, complexes, conquest, Advantage, battlefields and militia missions. |
 | [Sovereignty](protocol/sovereignty.md) | Infrastructure Hubs, Entosis, activity, resources and upgrades. |

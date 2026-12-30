@@ -50,6 +50,7 @@ internal sealed class LootHandler(IWrecks wrecks, ICargoJettison jettison, TimeP
                 !JetcanRules.IsJetcan(id)
                     && !context.Flight.VisibleWrecks.Any(w => w.Id == id)
                     && context.Flight.LocalObject(id)?.Skyhook is null
+                    && context.Flight.LocalObject(id)?.GroupId != MobileTractorRules.GroupId
                 || deployed?.HandlesDeployed(id) == true
             )
         )
@@ -84,6 +85,10 @@ internal sealed class LootHandler(IWrecks wrecks, ICargoJettison jettison, TimeP
                     WreckWireDefinitions.BindingPrefix + id.ToString(CultureInfo.InvariantCulture),
                     PilotBindingLifetime.Location
                 );
+            }
+            if (contents.Container.GroupId == MobileTractorRules.GroupId && method is "Add" or "MultiAdd")
+            {
+                return new PilotCallResult.Failure("Only the tractor unit can deposit items in this cargo bay.");
             }
             if (method == "GetSelfInvItem" && args.Length == 0)
             {

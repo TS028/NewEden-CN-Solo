@@ -782,6 +782,7 @@ internal sealed class FlightScene(
             {
                 if (
                     before.Active != after.Active
+                    || before.ExpiresAt != after.ExpiresAt
                     || before.NextDecloakPingAt != after.NextDecloakPingAt
                     || before.InterdictionAnchoring != after.InterdictionAnchoring
                     || before.AnalysisBeacon != after.AnalysisBeacon

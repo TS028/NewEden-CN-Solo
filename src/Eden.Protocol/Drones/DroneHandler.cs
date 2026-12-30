@@ -66,6 +66,7 @@ internal sealed class DroneHandler(
             && (
                 deployed?.HandlesDeployed(id) == true
                 || capitalTravel?.IsMobileDisruptor(id) == true
+                || capitalTravel?.IsTractorUnit(id) == true
                 || Eden.Gameplay.Planetary.PlanetaryRules.IsOffice(id)
             )
         )

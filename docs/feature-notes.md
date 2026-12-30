@@ -4,6 +4,9 @@
 
 ## Gameplay overview
 
+- **Deploying items from a ship.** [Launch commands and mobile structures](protocol/mobile-deployables.md)
+  covers sovereignty hubs, orbital skyhooks, militia objectives, tractor units, scan inhibitors and micro jump units.
+
 - **Flight and combat.** Fit a ship, join a fleet, take agent missions, and fight NPCs or other pilots. The Incursion journal
   shows stored, paid and forfeited loyalty points.
   [Fitting and modules](#fitting-weapons-and-modules) · [Supported missions](missions.md) ·
