@@ -946,6 +946,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### Inventory and ship ownership
 
+- [Player names and recovered deployables](protocol/inventory.md#player-names-and-recovered-deployables)
 - [Solo undock and personal wallet](protocol/inventory.md#solo-undock-and-personal-wallet)
 
 - [Ship hold filters from native inventory](protocol/inventory.md#ship-hold-filters-from-native-inventory)
@@ -1545,6 +1546,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### The Agency
 
+- [Solo catalog preparation](protocol/agency.md#solo-catalog-preparation)
 - [Solo global site details](protocol/agency.md#solo-global-site-details)
 
 - [Project Discovery local geometry training](protocol/project-discovery.md)

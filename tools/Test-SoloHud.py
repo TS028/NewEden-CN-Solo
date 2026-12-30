@@ -88,6 +88,8 @@ hud.session, hud.sm = session, sm
 preferences = {'autoTargetBack':10}
 hud.settings = Box(user=Box(ui=Box(Get=preferences.get,Set=preferences.__setitem__)))
 exec marshal.loads(open('hud', 'rb').read()[8:]) in hud.__dict__
+stages = []
+hud.diagnostic = lambda stage, failure=False: stages.append((stage, failure))
 ui = Box(hudContainer=Box())
 hud.mount(ui)
 hud.mount(ui)
@@ -247,6 +249,20 @@ target = wrapper('LockTarget',lambda x: 7)
 assert target(targetMgr,11,1) is None and not targetMgr.autoTargeting
 assert target(targetMgr,11,0)==7
 assert not notes, notes
+assert ('wallet.tab.0',True) in stages
+class ShipCargo(object):
+    pass
+for name, owner, stage in [('Load',Box(),'wallet.personal'),('__ChangeViewMode',ShipCargo(),'cargo.view')]:
+    assert wrapper(name, lambda x: 42)(owner)==42
+    assert stages[-1]==(stage+'.ready',False)
+    def fail(x):
+        raise KeyError('RecordNotFound', 42)
+    try:
+        wrapper(name,fail)(owner)
+        assert False
+    except KeyError as ex:
+        assert ex.args==('RecordNotFound',42)
+    assert stages[-1]==(stage,True)
 open('passed','w').write('PASS')
 """
 

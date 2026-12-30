@@ -405,6 +405,33 @@ public sealed partial class CapitalTravelTests
         Assert.Equal(DropMobile(client, stack), Assert.Single(f.Travel.Deployables(Jan)).Id);
     }
 
+    [Theory]
+    [InlineData(MobileTractorRules.Consortium)]
+    [InlineData(MobileTractorRules.Standard)]
+    public void ScoopedTractorPrimesAnUnnamedLocationWithoutExposingOtherCargo(int type)
+    {
+        using Fixture f = new();
+        using var client = TractorPilot(f);
+        long pilot = client.Pilot.PilotId;
+        long ship = client.Pilot.ShipId;
+        long stack = f.Grant(pilot, ship, InventoryFlag.Cargo, type, 2);
+        long unit = DropMobile(client, stack);
+        Assert.Same(PilotCallResult.None, client.Call("ship", "Scoop", unit));
+        var requested = new HashSet<long> { stack, unit };
+        var assets = f.Db.Services.GetRequiredService<IPilotAssets>();
+        Assert.Empty(assets.StationItemNames(90000002, requested));
+        var result = Assert.IsType<PilotCallResult.Success>(
+            client.Call("config", "GetMultiLocationsEx", new List<object?> { unit, stack })
+        );
+        var table = Assert.IsType<LocationTable>(result.Reply);
+        var row = Assert.Single(table.Locations);
+        Assert.Equal(unit, row.Id);
+        Assert.Null(row.Name);
+        Assert.Null(row.SystemId);
+        Assert.Equal(1, f.Live.Economy.Inspect(w => w.Set<OwnedItem>().Find(stack)!.Quantity));
+        Assert.True(f.Live.Economy.Inspect(w => w.Set<OwnedItem>().Find(unit)!.Singleton));
+    }
+
     private static Client TractorPilot(Fixture f)
     {
         f.Db.Store.SetPosition(f.FreighterId, s_station + new SpacePosition(-250_000, 0, 0), Jan);

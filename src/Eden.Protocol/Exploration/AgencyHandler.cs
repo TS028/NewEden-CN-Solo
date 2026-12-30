@@ -71,9 +71,9 @@ internal sealed class AgencyHandler(
             "GetPirateInsurgencyInstances" => ActivityDirectory(AgencyActivityKind.PirateInsurgency),
             "GetPirateInsurgencyIceHeistInstances" => ActivityDirectory(AgencyActivityKind.PirateIceHeist),
             "GetTriglavianSiteInstances" => ActivityDirectory(AgencyActivityKind.Triglavian),
-            "GetSoloCombat" => new AgencyListings(directory.Browse(AgencyPage.Combat, now)),
-            "GetSoloOre" => new AgencyListings(directory.Browse(AgencyPage.Ore, now)),
-            "GetSoloSignatures" => new AgencyListings(directory.Browse(AgencyPage.Signatures, now)),
+            "GetSoloCombat" => Browse(AgencyPage.Combat, now),
+            "GetSoloOre" => Browse(AgencyPage.Ore, now),
+            "GetSoloSignatures" => Browse(AgencyPage.Signatures, now),
             "GetSignatureInstances" => new AgencyCounts(directory.Signatures(now)),
             "GetIceBeltInstances" => new AnomalyDirectory(directory.Ice(now).Known),
             "GetIceBeltsCount" => new AgencyCounts(directory.Ice(now).Available),
@@ -87,6 +87,25 @@ internal sealed class AgencyHandler(
             // Preserve the native collection shape of dormant providers.
             _ => BlueEmpty.IndexedDictionary,
         };
+    }
+
+    private PilotCallResult Browse(AgencyPage page, long now)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var sites = directory.Browse(page, now);
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            SoloDiagnostics.Write($"Agency {page} rows={sites.Count} elapsedMs={elapsed.TotalMilliseconds:F1}");
+            return new AgencyListings(sites);
+        }
+        catch (Exception error)
+            when (error is InvalidOperationException or InvalidDataException or KeyNotFoundException or OverflowException)
+        {
+            // This read-only page can fail independently of the pilot's connection.
+            SoloDiagnostics.Write($"Agency {page} failed", error);
+            return new PilotCallResult.Failure("星际代理处暂时无法读取该目录。请稍后重新打开。");
+        }
     }
 
     private AgencyActivityDirectory ActivityDirectory(AgencyActivityKind kind) => new(activities?.Directory(kind) ?? []);

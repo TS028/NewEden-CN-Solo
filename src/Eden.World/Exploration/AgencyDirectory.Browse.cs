@@ -75,6 +75,16 @@ internal sealed partial class AgencyDirectory
                 .ToDictionary(g => g.Id)
     );
 
+    // Catalog work belongs to the startup phase. A selected pilot runs under GameplaySqlGuard.
+    // Both combat views are needed because the major-threat setting can change without a restart.
+    internal static void PrepareBrowse(CatalogDbContext catalog)
+    {
+        _ = catalog.GlobalDefinition(s_combat);
+        _ = catalog.GlobalDefinition(s_major);
+        _ = catalog.GlobalDefinition(s_ore);
+        _ = catalog.GlobalDefinition(s_signals);
+    }
+
     private static AgencyListing[] Templates(CatalogDbContext catalog, AgencyPage page, bool major)
     {
         List<AgencyListing> rows = [];

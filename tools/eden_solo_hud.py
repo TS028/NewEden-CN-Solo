@@ -9,6 +9,34 @@ from carbonui.primitives.fill import Fill
 from eve.client.script.ui.control.eveLabel import EveLabelMedium
 
 
+def diagnostic(stage, failure=False):
+    # Launcher sessions have no console. Log only fixed stage names, counts and call sites.
+    try:
+        import os
+        import sys
+        import time
+        folder = os.path.join(os.environ['LOCALAPPDATA'], 'Eden', 'ClientLogs')
+        if not os.path.isdir(folder):
+            os.makedirs(folder)
+        path = os.path.join(folder, 'solo-%s.log' % os.getpid())
+        if os.path.isfile(path) and os.path.getsize(path) >= 1048576:
+            return
+        parts = [time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), stage]
+        if failure:
+            kind, error, frame = sys.exc_info()
+            parts.append(kind.__name__)
+            if isinstance(error, KeyError) and len(error.args) == 2 and error.args[0] == 'RecordNotFound':
+                parts.append('missing=%d' % error.args[1])
+            while frame is not None and len(parts) < 40:
+                code = frame.tb_frame.f_code
+                parts.append('%s:%s:%s' % (os.path.basename(code.co_filename), frame.tb_lineno, code.co_name))
+                frame = frame.tb_next
+        with open(path, 'ab') as output:
+            output.write((' '.join(parts) + '\n').encode('ascii', 'replace'))
+    except Exception:
+        pass
+
+
 def _button(parent, name, align, left, top, width, height, callback):
     body = Container(parent=parent, name=name, align=align, left=left, top=top, width=width, height=height,
                      idx=0, state=uiconst.UI_NORMAL)
@@ -197,6 +225,7 @@ def wallet_pages(panel, classes):
                 if action:
                     action()
             except Exception:
+                diagnostic('wallet.tab.%d' % index, True)
                 log.LogException('Eden native wallet tab %d' % index)
                 host.Flush()
                 host.page = None
@@ -227,6 +256,9 @@ def select_isk(panel):
                 panel.tabGroup.SelectByIdx(1, False)
             elif hasattr(selected, 'OnTabSelect'):
                 selected.OnTabSelect()
+    except Exception:
+        diagnostic('wallet.isk', True)
+        raise
     finally:
         panel._edenSelecting = False
 

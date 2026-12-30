@@ -40,6 +40,34 @@ def OnSessionChanged():
             import log
             log.LogException('Eden lobby check')
 """),
+    WALLET + 'personal/personalWalletPanel.pyj': ('Load', """
+def Load(self, *args):
+    def _eden_original(self, *args):
+        pass
+    import eden_solo_hud
+    try:
+        result = _eden_original(self, *args)
+    except Exception:
+        eden_solo_hud.diagnostic('wallet.personal', True)
+        raise
+    eden_solo_hud.diagnostic('wallet.personal.ready')
+    return result
+"""),
+    UI + 'shared/container.pyj': ('__ChangeViewMode', """
+def __ChangeViewMode(self):
+    def _eden_original(self):
+        pass
+    if self.__class__.__name__ != 'ShipCargo':
+        return _eden_original(self)
+    import eden_solo_hud
+    try:
+        result = _eden_original(self)
+    except Exception:
+        eden_solo_hud.diagnostic('cargo.view', True)
+        raise
+    eden_solo_hud.diagnostic('cargo.view.ready')
+    return result
+"""),
     WALLET + 'personal/personalISKPanel.pyj': ('ConstructPanels', """
 def ConstructPanels(self):
     def _eden_original(self):
@@ -96,7 +124,13 @@ def GetAllDungeonInstances(self):
     if not page:
         return _eden_original(self)
     if self.dungeonInstances is None:
-        self.dungeonInstances = eden_solo_hud.directory(self, page)
+        eden_solo_hud.diagnostic(page)
+        try:
+            self.dungeonInstances = eden_solo_hud.directory(self, page)
+        except Exception:
+            eden_solo_hud.diagnostic(page, True)
+            raise
+        eden_solo_hud.diagnostic('%s.systems=%d' % (page, len(self.dungeonInstances)))
     return self.dungeonInstances
 """),
     UI + 'shared/agencyNew/contentPieces/signatureSystemContentPiece.pyj': ('_ConstructSiteContentPieces', """
@@ -104,7 +138,11 @@ def _ConstructSiteContentPieces(self, dungeonInstances):
     def _eden_original(self, dungeonInstances):
         pass
     import eden_solo_hud
-    return eden_solo_hud.signal_cards(self, dungeonInstances)
+    try:
+        return eden_solo_hud.signal_cards(self, dungeonInstances)
+    except Exception:
+        eden_solo_hud.diagnostic('agency.signals.cards', True)
+        raise
 """),
 }
 

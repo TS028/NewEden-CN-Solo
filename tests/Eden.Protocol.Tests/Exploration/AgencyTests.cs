@@ -573,6 +573,53 @@ public sealed partial class AgencyTests
         );
     }
 
+    [Fact]
+    public void UnpreparedSoloDirectoryFailsThePageWithoutEscapingTheRouter()
+    {
+        using Fixture f = new();
+        PassiveCatalogFixture.LoadCombatAnomalyWorld(f.Database.CatalogPath);
+        using LiveWorld live = new(f.Database, f.Clock, _ => { });
+        // Resolve session services before the dispatch guard, leaving the site definitions cold.
+        Assert.IsType<PilotCallResult.Success>(f.Call("custom_agency_provider", "get_content_data"));
+        using var guard = GameplaySqlGuard.Begin();
+        using var requests = new CatalogReadScope().Begin();
+        foreach (string method in new[] { "GetSoloCombat", "GetSoloOre", "GetSoloSignatures" })
+        {
+            Assert.IsType<PilotCallResult.Failure>(f.Call("dungeonInstanceCacheMgr", method));
+            Assert.True(GameplaySqlGuard.IsActive);
+        }
+        Assert.IsType<PilotCallResult.Success>(f.Call("custom_agency_provider", "get_content_data"));
+    }
+
+    [Fact]
+    public void SoloPagesUsePreparedCatalogWithGameplaySqlGuard()
+    {
+        using Fixture f = new();
+        PassiveCatalogFixture.LoadCombatAnomalyWorld(f.Database.CatalogPath);
+        using LiveWorld live = new(f.Database, f.Clock, _ => { });
+        using (CatalogDbContext catalog = new(f.Database.CatalogPath))
+        {
+            ExplorationCatalogPreparation.Prepare(catalog);
+        }
+        using var guard = GameplaySqlGuard.Begin();
+        using var requests = new CatalogReadScope().Begin();
+        foreach (string method in new[] { "GetSoloCombat", "GetSoloOre", "GetSoloSignatures", "GetSoloCombat" })
+        {
+            var result = f.Call("dungeonInstanceCacheMgr", method);
+            var reply = Assert.IsType<PilotCallResult.Success>(result).Reply;
+            var rows = BlueMarshal.Decode(BlueMarshal.Encode(reply.ToBlue()));
+            if (method == "GetSoloOre")
+            {
+                // This combat-only fixture has no ore. Empty Python dictionaries carry no key type.
+                Assert.Empty(Assert.IsAssignableFrom<System.Collections.IDictionary>(rows));
+            }
+            else
+            {
+                Assert.Contains((long)CombatAnomalyRules.SystemId, Assert.IsType<Dictionary<long, object?>>(rows).Keys);
+            }
+        }
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal TestClock Clock { get; } = new();
