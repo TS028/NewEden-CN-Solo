@@ -194,7 +194,8 @@ public sealed class DockedServicesTests
         Assert.Equal(3, remainder.Length);
         Assert.Null(remainder[2]);
         var changes = Assert.IsType<Dictionary<long, object?>>(remainder[1]);
-        Assert.Equal(30, changes[5]);
+        // Build 3662168 invCache.OnItemChange maps ixStackSize to the prior quantity and logs a traceback for ixQuantity.
+        Assert.False(changes.ContainsKey((long)InventoryColumn.Quantity));
         Assert.Equal(30, changes[9]);
         Assert.False(changes.ContainsKey(10));
         var row = Assert.IsType<BlueConstructor>(remainder[0]);
@@ -209,6 +210,7 @@ public sealed class DockedServicesTests
         Assert.Equal(5, values[5]);
         var created = context.Notifications[1].Arguments;
         var createdChanges = Assert.IsType<Dictionary<long, object?>>(created[1]);
+        Assert.False(createdChanges.ContainsKey((long)InventoryColumn.Quantity));
         Assert.Equal(0, createdChanges[9]);
         Assert.Equal(25, Assert.IsType<object?[]>(Assert.IsType<BlueConstructor>(created[0]).Arguments[1])[5]);
     }

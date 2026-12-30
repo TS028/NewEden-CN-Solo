@@ -1320,6 +1320,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 - [Upwell combat, asset safety and tethering](protocol/structures.md#upwell-completion-program--november-16-2026)
 - [Station and structure hull geometry](protocol/structures.md#station-and-structure-hull-geometry--november-16-2026)
 - [Athanor setup flow audit](protocol/structures.md#athanor-setup-flow-audit--november-16-2026)
+- [Shared docked structure inventory binding](protocol/structures.md#shared-docked-structure-inventory-binding)
 - [Structure hangars and controlled undocking](protocol/structures.md#structure-hangar-container-and-controlled-undocking--november-16-2026)
 - [Structure moniker and docked-system correction](protocol/structures.md#structure-moniker-and-docked-system-correction--november-16-2026)
 - [Docked structure control and quantum cores](protocol/structures.md#docked-structure-control-and-quantum-core-setup--november-16-2026)
