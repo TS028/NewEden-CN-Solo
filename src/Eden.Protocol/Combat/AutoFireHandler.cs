@@ -49,9 +49,7 @@ internal sealed class AutoFireHandler(
         }
         if (action is "on" or "off")
         {
-            session.Set(pilot, action == "on");
-            Stop(context);
-            _lastScan = null;
+            SetEnabled(context, action == "on");
         }
         bool enabled = session.Enabled(pilot);
         session.CheckLocks();
@@ -78,6 +76,13 @@ internal sealed class AutoFireHandler(
             )
         );
         return PilotCallResult.None;
+    }
+
+    internal void SetEnabled(PilotCallContext context, bool enabled)
+    {
+        session.Set(context.Pilot.PilotId, enabled);
+        Stop(context);
+        _lastScan = null;
     }
 
     private void Stop(PilotCallContext context)

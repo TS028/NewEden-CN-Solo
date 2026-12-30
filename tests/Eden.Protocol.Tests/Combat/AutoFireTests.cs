@@ -354,6 +354,30 @@ public sealed class AutoFireTests
     }
 
     [Fact]
+    public void HudUsesSelectedPilotStateWithoutDialogAndRejectsStaleClicks()
+    {
+        using TestWorld db = new(liveWorld: true);
+        using var scope = db.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var context = Client(db, services);
+        var handler = Assert.Single(services.GetServices<ISelectedPilotCallHandler>().OfType<AutoFireControlHandler>());
+        long pilot = Fixture.PilotId;
+        PilotCallResult Call(string method, params object?[] args) => handler.Call(context, "edenAutoFire", method, args);
+        bool Value(PilotCallResult reply) => Assert.IsType<bool>(Assert.IsType<PilotCallResult.Success>(reply).Reply.ToBlue());
+        Assert.False(Value(Call("GetEnabled", pilot)));
+        Assert.IsType<PilotCallResult.Failure>(Call("SetEnabled", pilot + 1, true));
+        Assert.IsType<PilotCallResult.Failure>(Call("SetEnabled", pilot, 1L));
+        Assert.True(Value(Call("SetEnabled", pilot, true)));
+        Assert.True(Value(Call("GetEnabled", pilot)));
+        Assert.True(services.GetRequiredService<IPilotAutoFire>().Enabled(pilot));
+        Assert.Empty(context.Notifications.OfType<DeveloperQuickGuide>());
+        Command(services, context, "off");
+        Assert.False(Value(Call("GetEnabled", pilot)));
+        Assert.True(Value(Call("SetEnabled", pilot, true)));
+        Assert.False(Value(Call("SetEnabled", pilot, false)));
+    }
+
+    [Fact]
     public void DisabledByDefaultAndOnlyThePrivatePilotPreferenceSurvivesRestart()
     {
         using TestWorld db = new(liveWorld: true);

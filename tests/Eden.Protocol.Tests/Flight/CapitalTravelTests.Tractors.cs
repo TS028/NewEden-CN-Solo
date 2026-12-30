@@ -5,6 +5,8 @@ using Eden.Gameplay.Combat;
 using Eden.Gameplay.Flight;
 using Eden.Gameplay.Inventory;
 using Eden.Gameplay.Loot;
+using Eden.Protocol.Docking;
+using Eden.Protocol.Flight;
 using Eden.Protocol.PilotSessions;
 using Eden.Protocol.Serialization;
 using Eden.World.Flight;
@@ -58,6 +60,112 @@ public sealed partial class CapitalTravelTests
         Assert.Equal(23_000, Distance(second), 2);
         Assert.Equal(3_000, Distance(denied), 2);
         Assert.True(f.Travel.IsTractorUnit(unit));
+    }
+
+    [Theory]
+    [InlineData(60003760)]
+    [InlineData(2000000000933)]
+    public async Task DockingNotificationsBracketExactlyOneSessionChange(long location)
+    {
+        using Fixture f = new();
+        using var client = TractorPilot(f);
+        var context = client.Context;
+        context.Flight.NotificationsBeforeFlight.Add(new DockingAccepted(location));
+        List<string> order = [];
+        var output = new PilotSessionOutput(
+            context,
+            1000001,
+            51,
+            _ =>
+            {
+                order.Add("packet");
+                return Task.CompletedTask;
+            },
+            order.Add
+        );
+        await output.AnnounceTransitionAsync(context.Pilot);
+        Assert.Equal(["Notify OnDockingAccepted.", "packet", "packet", "Notify OnDockingFinished.", "packet"], order.Take(5));
+        Assert.Empty(context.Flight.NotificationsBeforeFlight.OfType<DockingAccepted>());
+    }
+
+    [Fact]
+    public void UnitAdvertisesMovingBallAndBeamThenStopsAtPickupRange()
+    {
+        using Fixture f = new();
+        using var client = TractorPilot(f);
+        long pilot = client.Pilot.PilotId;
+        long unit = DropMobile(client, f.Grant(pilot, client.Pilot.ShipId, InventoryFlag.Cargo, MobileTractorRules.Standard, 1));
+        var origin = Assert.Single(f.Travel.Deployables(Jan)).Position;
+        long wreck = TractorWreck(f, origin, 5000, pilot);
+        var wrecks = f.Db.Services.GetRequiredService<IWrecks>();
+        WreckContact Current() => wrecks.List(Jan, f.Clock.Now).Single(w => w.Id == wreck);
+        var idle = Current();
+        Assert.Null(idle.Tractor);
+        AdvanceUnit(f, 10);
+        var moving = Current();
+        Assert.Equal(unit, moving.Tractor!.UnitId);
+        var snapshot = Ballpark.AddWrecks([moving], 1).State;
+        Assert.Equal((byte)NavigationMode.Goto, snapshot[13]);
+        Assert.Equal(1000f, BitConverter.ToSingle(snapshot, 68));
+        Assert.Equal(-1000, BitConverter.ToDouble(snapshot, 72));
+        Assert.Equal(moving.Tractor.Destination.X, BitConverter.ToDouble(snapshot, snapshot.Length - 24));
+        Assert.Equal(-1000, moving.Tractor.Velocity.X, 3);
+        List<DestinyCommand> commands = [];
+        FlightScene.UpdateTractor(idle, moving, commands.Add);
+        Assert.Contains(
+            commands,
+            c => c is DestinyCommand.TimedSpecialEffect { Start: true, Duration: > 1000, Graphic: "effects.TractorBeam" }
+        );
+        Assert.Contains(commands, c => c is DestinyCommand.GotoPoint);
+        Assert.Contains(commands, c => c is DestinyCommand.SetBallVelocity { X: -1000 });
+        commands.Clear();
+        AdvanceUnit(f, 1);
+        var next = Current();
+        Assert.Equal(4000, next.Position.X - origin.X, 2);
+        FlightScene.UpdateTractor(moving, next, commands.Add);
+        Assert.Empty(commands);
+        AdvanceUnit(f, 4);
+        var arrived = Current();
+        Assert.Null(arrived.Tractor);
+        Assert.Equal(moving.Tractor.Destination.X, arrived.Position.X, 2);
+        FlightScene.UpdateTractor(next, arrived, commands.Add);
+        Assert.Contains(commands, c => c is DestinyCommand.SpecialEffect { Start: false });
+        Assert.Contains(commands, c => c is DestinyCommand.Stop);
+        Assert.Contains(commands, c => c is DestinyCommand.SetBallVelocity { X: 0 });
+    }
+
+    [Fact]
+    public void TractorCoalescesLootAndSupportsOnlyInBayNativeStackOperations()
+    {
+        using Fixture f = new();
+        using var client = TractorPilot(f);
+        long pilot = client.Pilot.PilotId;
+        long ship = client.Pilot.ShipId;
+        long unit = DropMobile(client, f.Grant(pilot, ship, InventoryFlag.Cargo, MobileTractorRules.Standard, 1));
+        var origin = Assert.Single(f.Travel.Deployables(Jan)).Position;
+        long wreck = TractorWreck(f, origin, 500, pilot);
+        f.Grant(pilot, wreck, InventoryFlag.None, Cargo, 4);
+        f.Grant(pilot, TractorWreck(f, origin, 700, pilot), InventoryFlag.None, Cargo, 6);
+        AdvanceUnit(f, 10);
+        var wrecks = f.Db.Services.GetRequiredService<IWrecks>();
+        IReadOnlyList<InventoryItem> Items() => wrecks.Read(pilot, unit, f.Clock.Now).Items;
+        long retained = Assert.Single(Items()).Id;
+        Assert.Equal(10, Assert.Single(Items()).Quantity);
+        long source = f.Grant(pilot, unit, InventoryFlag.Cargo, Cargo, 7);
+        long other = f.Grant(pilot, unit, InventoryFlag.Cargo, MobileTractorRules.Magpie, 1);
+        var bind = Assert.IsType<PilotCallResult.Success>(client.Call("invbroker", "GetInventoryFromId", unit, 0L));
+        string service = client.Context.ResolveReference(Assert.IsType<BlueObjectReference>(bind.Reply.ToBlue()).Id)!;
+        PilotCallResult Merge(long id, long from) =>
+            client.Call(service, "MultiMerge", new List<object?> { new object?[] { id, retained, 3L } }, from);
+        Assert.Throws<InvalidDataException>(() => f.Travel.StackTractor(pilot + 1, unit, null));
+        Assert.IsType<PilotCallResult.Failure>(Merge(source, ship));
+        Assert.IsType<PilotCallResult.Failure>(Merge(other, unit));
+        Assert.IsType<PilotCallResult.Success>(Merge(source, unit));
+        Assert.Equal(13, Items().Single(i => i.Id == retained).Quantity);
+        Assert.IsType<PilotCallResult.Success>(client.Call(service, "StackAll", (long)InventoryFlag.Cargo));
+        Assert.Equal(2, Items().Count);
+        Assert.Equal(17, Items().Single(i => i.Id == retained).Quantity);
+        Assert.Equal(1, Items().Single(i => i.Id == other).Quantity);
     }
 
     [Fact]
@@ -133,6 +241,7 @@ public sealed partial class CapitalTravelTests
         Assert.Equal(27, Assert.Single(wrecks.Read(pilot, unit, f.Clock.Now).Items).Quantity);
         f.Db.Store.SetPosition(ship, origin + new SpacePosition(50000, 0, 0), Jan);
         Assert.Throws<InvalidDataException>(() => wrecks.Read(pilot, unit, f.Clock.Now));
+        Assert.Throws<InvalidDataException>(() => f.Travel.StackTractor(pilot, unit, null));
         Assert.Throws<InvalidDataException>(() => wrecks.Take(pilot, ship, unit, [portion.Id], null, f.Clock.Now));
         Assert.Throws<InvalidDataException>(() => f.Travel.ScoopTractor(pilot, ship, unit, InventoryFlag.Cargo));
         Assert.True(f.Travel.IsTractorUnit(unit));

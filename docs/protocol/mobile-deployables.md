@@ -22,13 +22,22 @@ Rejected mixed selections cannot commit an earlier debit. Unimplemented deployab
 
 Group 1250 includes 33475, 33700, 33702, 56701 and 81951. The client catalog supplies activation, deployment
 limits, cycle time, velocity, range, access range, capacity and lifetime. An activated unit takes eligible items
-from nearby wrecks and jettisoned cans and pulls one nearest legal target per five-second step. The pilot must
+from nearby wrecks and jettisoned cans and pulls a nearby legal target at the catalog speed. The pilot must
 be online in space in the same system. The resident loot rules, current fleet relationships, active ship beams,
 other units moving a target in the same tick and available capacity constrain the transfer. The implementation
 skips special mission salvage targets and loaded nested inventories. It never replays offline pulls.
 
 `cargobay.pyj` lines 75–102 opens the space component inventory. `invControllers.pyj` line 1980 uses flag 5.
 The local owner can read and take items at access range via the inventory broker and ship transfer handlers.
+The mobile unit advertises a free Goto ball with velocity and the stand-off point. The one-second maintenance
+worker commits actual movement. A new beam sends `effects.TractorBeam`, max speed, course, speed fraction
+and ball velocity. Ongoing travel uses client prediction. Stop includes a final authoritative position and zero speed.
+A fresh snapshot also encodes the moving ball. Beam visuals are transient. The ship tractor path stays separate.
+See the [Carbon Destiny model](https://github.com/carbonengine/destiny/blob/27ee40b38a563d29054b32f64c3ebc87fabaec1f/src/Ballpark.cpp).
+
+The `@wreck` binding exposes `StackAll` and same-bay `MultiMerge` only for accessible tractors. A collection
+coalesces compatible packaged stacks after the volume check in the same transaction. Existing cargo keeps its
+identifier. Quantity-zero deltas remove consumed items. Singleton, loaded and incompatible items stay separate.
 Manual deposits are blocked. Each access rechecks ownership, location, time and distance. Taking cargo renews
 the lifetime. Scooping into cargo or a fleet hangar leaves the contents in space. Destruction rolls each stack
 for a drop. Expiration removes the unit and remaining cargo. The normal item, jetcan, wreck and deployable

@@ -142,6 +142,114 @@ internal sealed partial class PilotCapitalTravelStore
         return changes;
     }
 
+    public IReadOnlyList<InventoryChange> StackTractor(long pilotId, long unitId, IReadOnlyList<InventoryStackMerge>? operations)
+    {
+        using var world = Live.Economy.Begin(new(pilots: [pilotId]));
+        using CatalogDbContext catalog = new(database.CatalogPath);
+        var unit = Tractor(world, unitId) ?? throw new InvalidDataException("Choose a deployed tractor unit.");
+        RequireTractorAccess(world, catalog, pilotId, unit, Now);
+        List<InventoryChange> changes = [];
+        StackCargo(world, catalog, unit, operations, changes);
+        world.Commit();
+        return changes;
+    }
+
+    private static void StackCargo(
+        WorldAction world,
+        CatalogDbContext catalog,
+        SavedCynoDeployable unit,
+        IReadOnlyList<InventoryStackMerge>? operations,
+        List<InventoryChange> changes
+    )
+    {
+        var stacks = world
+            .Filter<OwnedItem>(i => i.LocationId == unit.Id)
+            .AsEnumerable()
+            .Where(i =>
+                i.OwnerId == unit.PilotId
+                && i.FlagId == (int)InventoryFlag.Cargo
+                && !i.Singleton
+                && !i.Online
+                && i.Quantity > 0
+                && i.BlueprintRuns == -1
+                && i.MaterialEfficiency == 0
+                && i.TimeEfficiency == 0
+                && world.ContainedInventoryIds(i.Id).Count == 0
+                && !Industry.PilotIndustryStore.IsInstalled(world, i.Id)
+            )
+            .OrderBy(i => i.Id)
+            .ToDictionary(i => i.Id);
+        var before = new Dictionary<long, InventoryItem>();
+        void Merge(OwnedItem from, OwnedItem to, int count)
+        {
+            if (from.VolumeOverride != to.VolumeOverride || count > int.MaxValue - to.Quantity)
+            {
+                throw new InvalidDataException("These stacks cannot be combined.");
+            }
+            var source = PilotInventoryStore.Read(catalog, from);
+            var target = PilotInventoryStore.Read(catalog, to);
+            var result = InventoryStackRules.Merge(source, target, count);
+            before.TryAdd(from.Id, source);
+            before.TryAdd(to.Id, target);
+            to.Quantity = result.Target;
+            from.Quantity = result.Source;
+            if (result.Source == 0)
+            {
+                world.Remove(from);
+            }
+        }
+        if (operations is not null)
+        {
+            InventoryStackRules.CheckMergeSelection(operations);
+            foreach (var op in operations)
+            {
+                if (!stacks.TryGetValue(op.SourceItemId, out var from) || !stacks.TryGetValue(op.TargetItemId, out var to))
+                {
+                    throw new InvalidDataException("Select packaged stacks in your tractor cargo bay.");
+                }
+                Merge(from, to, op.Quantity);
+            }
+        }
+        else
+        {
+            // Automatic deposits preserve the identity of an existing stack, even for older incoming loot.
+            var arriving = changes.Select(c => c.Item.Id).ToHashSet();
+            foreach (var group in stacks.Values.GroupBy(i => (i.TypeId, i.VolumeOverride, i.CrystalDamage)))
+            {
+                if (arriving.Count > 0 && !group.Any(i => arriving.Contains(i.Id)))
+                {
+                    continue;
+                }
+                var retained = group.FirstOrDefault(i => !arriving.Contains(i.Id)) ?? group.First();
+                foreach (var item in group)
+                {
+                    if (item != retained && item.Quantity <= int.MaxValue - retained.Quantity)
+                    {
+                        Merge(item, retained, item.Quantity);
+                    }
+                }
+            }
+        }
+        // Collapse transfer and merge into one final delta per item. A newly split and consumed row was never visible.
+        foreach (var (id, original) in before)
+        {
+            int index = changes.FindIndex(change => change.Item.Id == id);
+            var prior = index < 0 ? original : changes[index].Previous;
+            if (index >= 0)
+            {
+                changes.RemoveAt(index);
+            }
+            if (stacks[id].Quantity > 0)
+            {
+                changes.Add(new(PilotInventoryStore.Read(catalog, stacks[id]), prior));
+            }
+            else if (prior is not null)
+            {
+                changes.Add(new(prior with { Quantity = 0 }, prior));
+            }
+        }
+    }
+
     public InventoryChange ScoopTractor(long pilotId, long shipId, long itemId, InventoryFlag hold)
     {
         using var world = Live.Economy.Begin(new(pilots: [pilotId], ships: [shipId]));
@@ -177,6 +285,7 @@ internal sealed partial class PilotCapitalTravelStore
         world.Remove(unit);
         world.Add(item);
         world.Commit();
+        Live.MobileBeams.Stop(itemId);
         return new(inventory, null);
     }
 
@@ -206,7 +315,12 @@ internal sealed partial class PilotCapitalTravelStore
 
     internal void AdvanceTractors(long now)
     {
-        if (LiveWorld.Find(database.Path) is not { Economy: var economy } live || !economy.MayHaveTractors)
+        if (LiveWorld.Find(database.Path) is not { Economy: var economy } live)
+        {
+            return;
+        }
+        live.MobileBeams.Expire(now);
+        if (!economy.MayHaveTractors)
         {
             return;
         }
@@ -227,6 +341,7 @@ internal sealed partial class PilotCapitalTravelStore
         HashSet<long> moved = [];
         foreach (var entry in due)
         {
+            using var systemScope = live.UseSystem(entry.SystemId);
             using var world = economy.Begin(new(pilots: [entry.PilotId], systems: [entry.SystemId]));
             if (Tractor(world, entry.Id) is not { } unit)
             {
@@ -240,6 +355,7 @@ internal sealed partial class PilotCapitalTravelStore
                 }
                 world.Remove(unit);
                 world.Commit();
+                live.MobileBeams.Stop(entry.Id);
                 continue;
             }
             if (unit.OnlineAt > now || unit.NextDecloakPingAt > now)
@@ -247,9 +363,17 @@ internal sealed partial class PilotCapitalTravelStore
                 continue;
             }
             var profile = catalog.Definition(s_tractorProfiles, unit.TypeId);
-            // Resume at the current cycle after a checkpoint. Never replay hours of unattended pulls.
-            long elapsed = now - unit.OnlineAt;
-            unit.NextDecloakPingAt = checked(now + profile.Cycle - elapsed % profile.Cycle);
+            // Advance at the one-second Destiny cadence. Never replay long offline intervals or charge the activation delay.
+            const long step = TimeSpan.TicksPerSecond;
+            long boundary = now - (now - unit.OnlineAt) % step;
+            long last = Math.Max(unit.OnlineAt, unit.NextDecloakPingAt - step);
+            long elapsed = boundary - last;
+            if (elapsed < 0 || elapsed > profile.Cycle)
+            {
+                elapsed = 0;
+            }
+            unit.NextDecloakPingAt = checked(boundary + step);
+            (long Target, TractorMotion Motion)? beam = null;
             List<InventoryChange> changes = [];
             if (
                 world.Pilots.Find(unit.PilotId) is { } pilot
@@ -258,9 +382,21 @@ internal sealed partial class PilotCapitalTravelStore
                 && presence.FindOnline(unit.SystemId, pilot.ActiveShipId) is not null
             )
             {
-                TractorCycle(world, catalog, live, pilot, unit, profile, now, elapsed >= profile.Cycle, moved, changes);
+                beam = TractorCycle(world, catalog, live, pilot, unit, profile, now, elapsed, moved, changes);
+            }
+            if (changes.Count != 0)
+            {
+                StackCargo(world, catalog, unit, null, changes);
             }
             world.Commit();
+            if (beam is { } active)
+            {
+                live.MobileBeams.Start(active.Target, active.Motion, now);
+            }
+            else
+            {
+                live.MobileBeams.Stop(entry.Id);
+            }
             if (changes.Count != 0)
             {
                 inventoryEvents.Publish(entry.PilotId, changes);
@@ -270,7 +406,7 @@ internal sealed partial class PilotCapitalTravelStore
 
     private sealed record TractorTarget(long Id, SpacePosition Point, double Distance, WorldWreck? Wreck, SavedJetcan? Can);
 
-    private void TractorCycle(
+    private (long Target, TractorMotion Motion)? TractorCycle(
         WorldAction world,
         CatalogDbContext catalog,
         LiveWorld live,
@@ -278,7 +414,7 @@ internal sealed partial class PilotCapitalTravelStore
         SavedCynoDeployable unit,
         TractorProfile profile,
         long now,
-        bool pull,
+        long elapsed,
         HashSet<long> moved,
         List<InventoryChange> changes
     )
@@ -299,7 +435,7 @@ internal sealed partial class PilotCapitalTravelStore
             {
                 Collect(id, can);
             }
-            else if (pull && (nearest is null || distance < nearest.Distance || distance == nearest.Distance && id < nearest.Id))
+            else if (nearest is null || distance < nearest.Distance || distance == nearest.Distance && id < nearest.Id)
             {
                 nearest = new(id, point, distance, wreck, can);
             }
@@ -364,10 +500,15 @@ internal sealed partial class PilotCapitalTravelStore
         }
         if (nearest is not { } target)
         {
-            return;
+            return null;
         }
         moved.Add(target.Id);
-        double remaining = Math.Max(profile.Stop, target.Distance - profile.Velocity * TimeSpan.FromTicks(profile.Cycle).TotalSeconds);
+        // First advertise a new pull at its original position, including short pulls that take less than a tick.
+        if (elapsed <= TimeSpan.TicksPerSecond && !live.MobileBeams.Pulling(unit.Id, target.Id))
+        {
+            elapsed = 0;
+        }
+        double remaining = Math.Max(profile.Stop, target.Distance - profile.Velocity * TimeSpan.FromTicks(elapsed).TotalSeconds);
         var next = origin + (target.Point - origin) * (remaining / target.Distance);
         if (target.Wreck is { } w)
         {
@@ -380,6 +521,9 @@ internal sealed partial class PilotCapitalTravelStore
         if (remaining <= profile.Stop)
         {
             Collect(target.Id, target.Can);
+            return null;
         }
+        var direction = (origin - target.Point).Unit;
+        return (target.Id, new(unit.Id, unit.TypeId, origin - direction * profile.Stop, direction * profile.Velocity, now));
     }
 }

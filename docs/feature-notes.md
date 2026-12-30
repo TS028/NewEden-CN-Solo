@@ -4,8 +4,9 @@
 
 ## Gameplay overview
 
-- **[Automatic focus fire](protocol/combat.md#automatic-focus-fire).** Type `!autofire on` in Local to start directed
-  weapons against an acquired ship. Use `!autofire off` before locking allies in unrestricted space.
+- **[Automatic focus fire](protocol/combat.md#automatic-focus-fire).** On the [local HUD](protocol/modding.md#solo-hud-build-3662168),
+  click 自动集火 to switch directed weapons on or off. Turn it off before locking allies in unrestricted space.
+  The HUD build also checks the docked lobby once per arrival and offers a direct personal ISK ledger view.
 
 - **Deploying items from a ship.** [Launch commands and mobile structures](protocol/mobile-deployables.md)
   covers sovereignty hubs, orbital skyhooks, militia objectives, tractor units, scan inhibitors and micro jump units.

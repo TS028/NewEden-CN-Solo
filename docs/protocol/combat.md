@@ -6,7 +6,14 @@ Targeting, health, weapons, NPC populations and behavior, losses, wrecks and rep
 
 ## Automatic focus fire
 
-Eden adds a per-character opt-in for directed turret and missile fire. Use `!autofire on`, `!autofire off`,
+Eden adds a per-character opt-in for directed turret and missile fire.
+The [Solo HUD](modding.md#solo-hud-build-3662168) calls `edenAutoFire.GetEnabled(charID)` and
+`SetEnabled(charID, bool)`. Both reject stale character IDs. Only a transition changes the setting and releases
+automatic cycles. The server replies with the current boolean. A repeated request preserves manual holds.
+The button refreshes every 2.5 seconds, ignores stale replies after a ship change and displays pending state
+when a reply fails. No weapon or target ID is accepted by the HUD RPC.
+
+Local chat remains available with `!autofire on`, `!autofire off`,
 `!autofire next` or `!autofire status` in Local, including delayed Local. Staff with slash access can use
 `/autofire` with the same options. Only the enabled bit survives a reconnect. The default is off.
 

@@ -521,6 +521,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 ### Combat and NPC populations
 
 - [Automatic focus fire](protocol/combat.md#automatic-focus-fire)
+- [Mobile tractor movement and stack operations](protocol/mobile-deployables.md#tractor-units)
 - [Target scan cancellation after completion](protocol/combat.md#target-scan-cancellation-after-completion)
 - [Cluster Visualizer spawn pool evidence](protocol/combat.md#cluster-visualizer-spawn-pool-evidence)
 - [Resident mining fleet clusters](protocol/combat.md#resident-mining-fleet-clusters)
@@ -1103,6 +1104,8 @@ scope tested at the time. Add new findings to the owning topic page and link the
 - [Mining skill points](protocol/industry.md#mining-skill-point-rewards-november-11-2026)
 
 ### Modding
+
+- [Solo HUD, dock and personal wallet adapters](protocol/modding.md#solo-hud-build-3662168)
 
 - [System security packages](protocol/modding.md#system-security-packages)
 

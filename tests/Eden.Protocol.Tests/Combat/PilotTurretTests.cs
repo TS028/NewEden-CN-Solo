@@ -417,7 +417,10 @@ public sealed class PilotTurretTests
         var targeting = services.GetRequiredService<TargetingHandler>();
         var combat = services.GetRequiredService<CombatHandler>();
         var auto = services.GetRequiredService<AutoFireHandler>();
-        auto.Command(source, ["/autofire", "on"]);
+        var hud = services
+            .GetRequiredService<PilotCallRouter>()
+            .Call(source, "edenAutoFire", "SetEnabled", new object?[] { source.Pilot.PilotId, true }, _ => { });
+        Assert.Equal(true, Assert.IsType<PilotCallResult.Success>(hud).Reply.ToBlue());
         targeting.Call(source, "dogmaIM", "AddTarget", [VictimShip]);
         f.Clock.Milliseconds += 10000;
         targeting.Advance(source);
