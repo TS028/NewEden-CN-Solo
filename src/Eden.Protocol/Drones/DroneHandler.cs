@@ -25,6 +25,27 @@ internal sealed class DroneHandler(
 ) : ISelectedPilotCallHandler
 {
     private long _nextTick;
+    private readonly HashSet<long> _manualOrders = [];
+
+    internal void ResetOrders() => _manualOrders.Clear();
+
+    internal bool ManuallyOrdered(long id) => _manualOrders.Contains(id);
+
+    internal bool HarvestOrder(PilotCallContext context, long id, long? target)
+    {
+        var result = Call(
+            context,
+            "entity",
+            target.HasValue ? "CmdMineRepeatedly" : "CmdReturnHome",
+            target.HasValue ? [new object?[] { id }, target.Value] : [new object?[] { id }]
+        );
+        if (result is not PilotCallResult.Success)
+        {
+            return false;
+        }
+        _manualOrders.Remove(id);
+        return true;
+    }
 
     public PilotCallResult Call(
         PilotCallContext context,
@@ -206,6 +227,7 @@ internal sealed class DroneHandler(
             targeting.Advance(context);
             HashSet<long> locks = target is long selected && targeting.IsLocked(selected) ? [selected] : [];
             drones.Order(context.Pilot.PilotId, ids, order, target, locks, now);
+            _manualOrders.UnionWith(ids);
             context.Flight.RefreshDrones();
             DroneWire.NotifyControl(context, drones.Control(context.Pilot.PilotId), now);
             return new DroneCommandReply();

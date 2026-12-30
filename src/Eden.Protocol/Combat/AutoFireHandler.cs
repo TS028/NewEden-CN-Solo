@@ -17,7 +17,8 @@ internal sealed class AutoFireHandler(
     ModuleActivationHandler modules,
     CombatHandler combat,
     MissileHandler missiles,
-    ChatHandler chat
+    ChatHandler chat,
+    AutoHarvest harvest
 )
 {
     private long? _lastScan;
@@ -72,7 +73,7 @@ internal sealed class AutoFireHandler(
         context.Notifications.Add(
             new DeveloperQuickGuide(
                 $"自动集火{state}　{focus}<br>本地频道 !autofire on 开启或恢复　off 关闭　next 换靶　status 查看<br>"
-                    + "仅使用炮台和定向导弹，按锁定顺序选舰船。手动停火后，解除全部锁定再锁定即可恢复。高安绿灯不会自动攻击玩家。"
+                    + "炮台和定向导弹按锁定顺序选舰船，采集器和已放出的采矿无人机选择匹配的资源。手动停火后，解除全部锁定再锁定即可恢复。高安绿灯不会自动攻击玩家。"
             )
         );
         return PilotCallResult.None;
@@ -81,6 +82,7 @@ internal sealed class AutoFireHandler(
     internal void SetEnabled(PilotCallContext context, bool enabled)
     {
         session.Set(context.Pilot.PilotId, enabled);
+        harvest.Stop(context);
         Stop(context);
         _lastScan = null;
     }
@@ -95,8 +97,10 @@ internal sealed class AutoFireHandler(
     // Only the session tick initiates attacks. Never race a pending manual command in the RPC pre-update.
     internal void Advance(PilotCallContext context)
     {
+        targeting.Respond(context);
         if (!AutoFireSession.Ready(context) || targeting.Acquired.Count == 0)
         {
+            harvest.Stop(context);
             if (session.Target.HasValue)
             {
                 Stop(context);
@@ -120,6 +124,7 @@ internal sealed class AutoFireHandler(
                 return;
             }
             _lastScan = clock.GetTimestamp();
+            harvest.Advance(context);
             if (session.Target is not long current || !session.Eligible(context, current))
             {
                 Stop(context);

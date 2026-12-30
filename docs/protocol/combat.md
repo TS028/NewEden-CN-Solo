@@ -2812,3 +2812,20 @@ The [affected-class validation](information.md#probe-scan-requests-and-ship-chan
 **Live acceptance.** Not performed; agent client testing is disabled.
 
 **Optional maintainer checks.** None.
+
+## Solo response and resource targets
+
+The HUD passes the user setting `autoTargetBack` (0 through 12) with `edenAutoFire.GetEnabled`.
+The one-argument form remains supported. A session tracks visible NPCs with a non-silent incoming lock,
+retries on a five-second clock and uses the manual acquisition checks. Manual unlocks suppress immediate
+reacquisition. This switch works independently of auto-fire. The HUD defers automatic lock requests to this
+queue and retains manual targeting and native notifications.
+
+The existing auto-fire toggle also dispatches fitted harvesters and idle, launched, controlled mining drones.
+The session uses ordinary mining cycles and drone orders. Manual orders, active routes and ship changes have
+priority. Shooting stays on the established activation and safety path.
+
+Guided missiles keep the client's target-follow motion until detonation. Contact updates precede missile
+birth. Nonfatal NPC missile damage follows the flight update, while fatal hits keep capsule ordering.
+A narrow 125 ms read burst shares world advancement across read requests. Every reply is evaluated afresh.
+Combat, movement and inventory mutations still advance normally.

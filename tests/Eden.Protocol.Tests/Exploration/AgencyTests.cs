@@ -544,6 +544,35 @@ public sealed partial class AgencyTests
 
     private static Dictionary<string, object?> Fields(object? value) => BlueRead.Fields(Assert.IsType<BlueInstance>(value).State);
 
+    [Fact]
+    public void SoloDirectoryProjectsUnvisitedCombatAndSignalsWithoutSpawningAnything()
+    {
+        using Fixture fixture = new();
+        PassiveCatalogFixture.LoadCombatAnomalyWorld(fixture.Database.CatalogPath);
+        var directory = fixture.Db.Services.GetRequiredService<IAgencyDirectory>();
+        foreach (var (page, method) in new[] { (AgencyPage.Combat, "GetSoloCombat"), (AgencyPage.Signatures, "GetSoloSignatures") })
+        {
+            var preview = directory.Browse(page, fixture.Clock.Now);
+            Assert.Contains(preview, s => s.SystemId == CombatAnomalyRules.SystemId && s.DungeonId > 0 && s.NameId > 0);
+            Assert.Equal(preview, directory.Browse(page, fixture.Clock.Now + 1));
+            var wire = Assert.IsType<Dictionary<long, object?>>(fixture.Reply("dungeonInstanceCacheMgr", method));
+            var slots = Assert.IsType<List<object?>>(wire[CombatAnomalyRules.SystemId]);
+            Assert.All(slots, row => Assert.Equal(6, Assert.IsType<object?[]>(row).Length));
+        }
+        using WorldDbContext db = new(fixture.Db.Path);
+        Assert.Empty(db.Set<WorldCombatAnomaly>());
+        var sites = fixture.Db.Services.GetRequiredService<ICombatAnomalies>();
+        var actual = sites.List(CombatAnomalyRules.SystemId, fixture.Clock.Now);
+        Assert.Equal(
+            actual.Select(s => s.DungeonId).Order(),
+            directory
+                .Browse(AgencyPage.Combat, fixture.Clock.Now)
+                .Where(s => s.SystemId == CombatAnomalyRules.SystemId)
+                .Select(s => s.DungeonId)
+                .Order()
+        );
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal TestClock Clock { get; } = new();

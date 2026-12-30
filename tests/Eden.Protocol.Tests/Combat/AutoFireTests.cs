@@ -3,6 +3,7 @@ using Eden.Gameplay.Ammunition;
 using Eden.Gameplay.Characters;
 using Eden.Gameplay.Chat;
 using Eden.Gameplay.Combat;
+using Eden.Gameplay.Drones;
 using Eden.Gameplay.Flight;
 using Eden.Gameplay.Mining;
 using Eden.Protocol.Chat;
@@ -130,6 +131,71 @@ public sealed class AutoFireTests
         f.Clock.Milliseconds += 2000;
         combat.Advance(context);
         Assert.Equal(3, context.NotificationsBeforeFlight.OfType<DamageMessageNotification>().Count());
+    }
+
+    [Fact]
+    public void ResponseRespectsPreferenceManualUnlockAndFiveSecondQueue()
+    {
+        using Fixture f = new(liveWorld: true, useTestClock: true);
+        long second;
+        using (var world = LiveWorld.Find(f.Db.Path)!.Economy.Begin())
+        {
+            var npc = world.Set<WorldNpc>().Single(n => n.Id != f.Npc.Id);
+            second = npc.Id;
+            npc.X = f.Npc.Position.X + 2000;
+            npc.Y = f.Npc.Position.Y;
+            npc.Z = f.Npc.Position.Z;
+            world.Commit();
+        }
+        using var scope = f.Db.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var context = Client(f.Db, services);
+        var targeting = services.GetRequiredService<TargetingHandler>();
+        var incoming = services.GetRequiredService<SharedTargetLocks>();
+        var hud = services.GetRequiredService<AutoFireControlHandler>();
+        incoming.Add(f.Npc.Id, context.Pilot.ShipId);
+        incoming.Add(second, context.Pilot.ShipId);
+        targeting.Advance(context);
+        targeting.Respond(context);
+        Assert.False(targeting.IsPending(f.Npc.Id));
+        Assert.IsType<PilotCallResult.Success>(hud.Call(context, "edenAutoFire", "GetEnabled", [context.Pilot.PilotId, 1L]));
+        targeting.Respond(context);
+        long first = Math.Min(f.Npc.Id, second);
+        long next = Math.Max(f.Npc.Id, second);
+        Assert.True(targeting.IsPending(first));
+        Assert.False(targeting.IsPending(next));
+        Assert.Single(context.Notifications.OfType<DeveloperQuickGuide>());
+        targeting.Call(context, "dogmaIM", "CancelAddTarget", [first]);
+        f.Clock.Milliseconds += 4999;
+        targeting.Respond(context);
+        Assert.False(targeting.IsPending(next));
+        f.Clock.Milliseconds++;
+        targeting.Respond(context);
+        Assert.True(targeting.IsPending(next));
+        Assert.False(targeting.IsPending(first));
+        incoming.Remove(next, context.Pilot.ShipId);
+        targeting.Advance(context);
+        targeting.Respond(context);
+        Assert.False(targeting.IsPending(next));
+    }
+
+    [Theory]
+    [InlineData(MiningFamily.Ore, 25, 462, UtilityDroneKind.OreMining)]
+    [InlineData(MiningFamily.Ice, 25, 465, UtilityDroneKind.IceMining)]
+    [InlineData(MiningFamily.Gas, MiningDefinitions.GasCloudCategory, MiningDefinitions.GasCloudGroup, null)]
+    public void HarvestFiltersLockedResourcesByEquipmentAndRange(MiningFamily family, int category, int group, UtilityDroneKind? drone)
+    {
+        StaticSpaceObject rock = new(42, 1, group, category, 1, new(10, 20, 30), 2);
+        AutoMiningModule module = new(77, 2000, family, false, null);
+        Assert.True(AutoHarvest.Matches(module, rock, 2000));
+        Assert.False(AutoHarvest.Matches(module, rock, 2001));
+        Assert.False(
+            AutoHarvest.Matches(module with { Family = family == MiningFamily.Ice ? MiningFamily.Gas : MiningFamily.Ice }, rock, 1)
+        );
+        foreach (var kind in new[] { UtilityDroneKind.IceMining, UtilityDroneKind.OreMining })
+        {
+            Assert.Equal(kind == drone, AutoHarvest.Matches(kind, rock));
+        }
     }
 
     [Fact]

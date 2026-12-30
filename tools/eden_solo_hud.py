@@ -25,6 +25,7 @@ class FireSwitch(object):
         self.value = None
         # Under the left bank of controls, outside the 185px centre disc and the three module rows.
         self.button = _button(parent, 'edenAutoFire', uiconst.CENTERBOTTOM, -160, 3, 112, 24, self.click)
+        self.button.GetMenu = self.menu
         self._paint(None)
         uthread.new(self._watch)
 
@@ -41,9 +42,18 @@ class FireSwitch(object):
             text, color = u'同步中', (0.56, 0.31, 0.035, 0.98)
         self.button.surface.SetRGBA(*color)
         self.button.caption.text = u'自动集火  ' + text
-        self.button.hint = (u'自动集火  ' + text + u'<br>点击切换，仅使用炮台和定向导弹，不自动锁定。'
-                            u'<br>服从舰船安全保护，高安绿灯不会自动攻击玩家。'
+        self.button.hint = (u'自动集火  ' + text + u'<br>炮台、定向导弹、矿石、冰、气云和已放出的采矿无人机。'
+                            u'<br>高安绿灯不自动攻击玩家。右键开关自动回应锁定，ESC 调整数量，每 5 秒补位。'
                             u'<br>手动停火后，解除全部锁定再锁定可恢复。')
+
+    def menu(self, *args):
+        count = int(settings.user.ui.Get('autoTargetBack', 0) or 0)
+        label = u'关闭自动回应锁定（当前 %d）' % count if count else u'开启自动回应锁定（按舰船上限，最多 12）'
+        return [(label, self.set_response, (0 if count else 12,))]
+
+    def set_response(self, count):
+        settings.user.ui.Set('autoTargetBack', count)
+        self.sync()
 
     def _watch(self):
         while not self.button.destroyed:
@@ -69,7 +79,8 @@ class FireSwitch(object):
                 return
             remote = sm.RemoteSvc('edenAutoFire')
             if desired is None:
-                reply = remote.GetEnabled(who[0])
+                limit = settings.user.ui.Get('autoTargetBack', 0)
+                reply = remote.GetEnabled(who[0], max(0, min(12, int(limit or 0))))
             else:
                 reply = remote.SetEnabled(who[0], desired)
             if self.button.destroyed:
@@ -142,135 +153,156 @@ def _restore_lobby(dock, generation):
             log.LogException('Eden dock lobby not ready')
 
 
-def _isk(n):
-    return u'{:,.2f} ISK'.format(float(n))
-
-
-class Journal(object):
-    """Independent, read-only view. Request the same personal rows as accountsvc, without the overview chart."""
-    def __init__(self, parent):
-        self.parent = parent
-        self.page = 0
-        self.rows = []
-        self.busy = False
-        self.char = session.charid
-        self.head = Container(parent=parent, align=uiconst.TOTOP, height=34, idx=0, state=uiconst.UI_PICKCHILDREN)
-        self.toggle = _button(self.head, 'edenJournal', uiconst.CENTERRIGHT, 0, 0, 112, 24, self.open)
-        self.toggle.caption.text = u'查看收支明细'
-        self.balance = EveLabelMedium(parent=self.head, align=uiconst.CENTERLEFT, state=uiconst.UI_DISABLED)
-        self.sheet = Container(parent=parent, align=uiconst.TOALL, idx=1, state=uiconst.UI_HIDDEN)
-        Fill(bgParent=self.sheet, color=(0.035, 0.055, 0.075, 1), state=uiconst.UI_DISABLED)
-        self.body = Container(parent=self.sheet, align=uiconst.TOALL, idx=0, padding=12, state=uiconst.UI_PICKCHILDREN)
-        self.refresh_balance()
-
-    def refresh_balance(self):
-        try:
-            amount = sm.RemoteSvc('account').GetCashBalance(0)
-            if not self.head.destroyed and self.char == session.charid:
-                self.balance.text = u'星币余额    ' + _isk(amount)
-        except Exception:
-            if not self.head.destroyed:
-                self.balance.text = u'余额暂时不可用'
-
-    def open(self, *args):
-        if self.busy or self.char != session.charid:
-            return
-        if self.sheet.display:
-            if getattr(self.parent, '_edenNativeFailed', False):
-                self.reload()
-                return
-            self.sheet.display = False
-            self.toggle.caption.text = u'查看收支明细'
-            return
-        self.sheet.state = uiconst.UI_NORMAL
-        self.sheet.display = True
-        self.toggle.caption.text = u'刷新明细' if getattr(self.parent, '_edenNativeFailed', False) else u'返回原生视图'
-        self.reload()
-
-    def reload(self, *args):
-        if self.busy or self.char != session.charid:
-            return
-        self.busy = True
-        try:
-            self.refresh_balance()
-            from eve.common.lib import appConst
-            account = sm.RemoteSvc('account')
-            rows = account.GetTransactions(appConst.accountingKeyCash, None, None, False)
-            if self.sheet.destroyed or self.char != session.charid:
-                return
-            self.rows = list(rows)
-            self.page = 0
-            self.show()
-        except Exception:
-            log.LogException('Eden journal read failed')
-            if not self.sheet.destroyed:
-                self.body.Flush()
-                EveLabelMedium(parent=self.body, align=uiconst.TOTOP, text=u'收支明细读取失败，请关闭明细后重试。')
-        finally:
-            self.busy = False
-
-    def show(self, *args):
-        from carbonui.control.scrollContainer import ScrollContainer
-        self.body.Flush()
-        bar = Container(parent=self.body, align=uiconst.TOTOP, height=34, state=uiconst.UI_PICKCHILDREN)
-        pages = max(1, (len(self.rows) + 39) // 40)
-        self.page = max(0, min(self.page, pages - 1))
-        def previous(*args):
-            self.page -= 1
-            self.show()
-        def following(*args):
-            self.page += 1
-            self.show()
-        for x, text, action in ((0, u'刷新', self.reload), (64, u'下一页', following), (128, u'上一页', previous)):
-            _button(bar, 'journalAction', uiconst.CENTERRIGHT, x, 0, 60, 24, action).caption.text = text
-        EveLabelMedium(parent=bar, align=uiconst.CENTERLEFT, text=u'近 30 天   %s / %s' % (self.page + 1, pages))
-        area = ScrollContainer(parent=self.body, align=uiconst.TOALL)
-        if not self.rows:
-            EveLabelMedium(parent=area, align=uiconst.TOTOP, text=u'近 30 天没有交易记录')
-        for row in self.rows[self.page * 40:self.page * 40 + 40]:
-            try:
-                name = u'交易类型 %s' % row.entryTypeID
-                try:
-                    kind = sm.GetService('account').GetRefTypeKeyByID(row.entryTypeID)
-                    name = kind.entryTypeName or name
-                except Exception:
-                    pass
-                import time
-                date = time.strftime('%Y-%m-%d %H:%M', time.gmtime(row.transactionDate / 10000000.0 - 11644473600))
-                color = 'ff76dfaf' if row.amount >= 0 else 'ffffac93'
-                text = u'%s    %s    <color=0x%s>%s</color><br>余额    %s' % (
-                    date, name, color, _isk(row.amount), _isk(row.balance))
-            except Exception:
-                text = u'该条记录格式异常'
-            EveLabelMedium(parent=area, align=uiconst.TOTOP, padBottom=10, text=text)
-
-
-def journal(panel, failed=False):
-    if panel.destroyed:
+def refresh_hold(container):
+    # An old window may still have the previous location's container, including a cached empty flag.
+    identity = (session.charid, session.shipid, session.locationid, session.stationid, session.structureid)
+    if container.__dict__.get('_edenCargoIdentity') == identity:
         return
-    current = getattr(panel, 'edenJournal', None)
-    if current is None or current.head.destroyed:
-        current = panel.edenJournal = Journal(panel)
-    else:
-        current.refresh_balance()
-    if failed and not current.sheet.display:
-        current.open()
+    broker = container.broker
+    fresh = broker.GetInventoryFromId(session.shipid)
+    if fresh is not container:
+        container.moniker = fresh.moniker
+    # Replace only flag 5, keeping fitted charges, other bays, and in-flight inventory locks intact.
+    for item_id, item in container.cachedItems.items():
+        if item.flagID == 5:
+            del container.cachedItems[item_id]
+    container.listed.discard(5)
+    container.__dict__['_edenCargoIdentity'] = identity
 
-def check_personal(parent):
-    # AutoSelect queues a tasklet. A stale saved tab must not leave an empty wallet on first open.
-    def check():
-        blue.pyos.synchro.SleepWallclock(650)
-        if parent.destroyed or not parent.display:
-            return
+
+def wallet_rows(records, derive):
+    result = []
+    for row in records:
+        result.append(row)
         try:
-            panel = parent.tabGroup.GetSelectedPanel()
-            if panel is None:
-                from eve.client.script.ui.shared.neocom.wallet import walletConst
-                parent.tabGroup.SelectByID(walletConst.PANEL_PERSONALISK)
-            elif (panel is parent.iskPanel and not panel.isInitialized and not getattr(panel, 'edenJournal', None)
-                  and not getattr(panel, '_edenLoading', False)):
-                panel.OnTabSelect()
+            result.extend(derive(row))
         except Exception:
-            log.LogException('Eden wallet selection recovery')
-            journal(parent, True)
-    uthread.new(check)
+            # Malformed optional tax metadata must not discard a real journal entry or its neighbours.
+            log.LogException('Eden wallet derived metadata')
+    return result
+
+
+def wallet_pages(panel, classes):
+    # Instantiate the native widgets only as their tabs are shown. A chart or transfer form
+    # cannot abort the construction of the journal and market tabs.
+    def slot(factory, index):
+        host = Container(parent=panel, align=uiconst.TOALL, state=uiconst.UI_HIDDEN)
+        host.page = None
+
+        def show():
+            try:
+                if host.page is None or host.page.destroyed:
+                    host.page = factory(parent=host, align=uiconst.TOALL, state=uiconst.UI_PICKCHILDREN)
+                action = getattr(host.page, 'OnTabSelect', None) or getattr(host.page, 'LoadPanel', None)
+                if action:
+                    action()
+            except Exception:
+                log.LogException('Eden native wallet tab %d' % index)
+                host.Flush()
+                host.page = None
+                if index == 0:
+                    panel.tabGroup.SelectByIdx(1, False)
+                else:
+                    EveLabelMedium(parent=host, align=uiconst.CENTER, text=u'此页加载失败，请重新选择标签。')
+        host.OnTabSelect = show
+        return host
+
+    attributes = ('overviewPanel', 'transactionsPanel', 'marketTransactionsPanel', 'sharesPanel', 'giveIskPanel')
+    for index, name in enumerate(attributes):
+        setattr(panel, name, slot(classes[index], index))
+
+
+def select_isk(panel):
+    if getattr(panel, '_edenSelecting', False):
+        return
+    panel._edenSelecting = True
+    try:
+        if not panel.isInitialized:
+            panel.ConstructLayout()
+            panel.isInitialized = True
+            panel.tabGroup.SelectByIdx(1, False)
+        else:
+            selected = panel.tabGroup.GetSelectedPanel()
+            if selected is None:
+                panel.tabGroup.SelectByIdx(1, False)
+            elif hasattr(selected, 'OnTabSelect'):
+                selected.OnTabSelect()
+    finally:
+        panel._edenSelecting = False
+
+
+def page_for(provider):
+    if provider.__class__.__name__ == 'ContentProviderSignatures':
+        return 'GetSoloSignatures'
+    return {'combat_anomalies': 'GetSoloCombat', 'ore_anomalies': 'GetSoloOre'}.get(
+        getattr(provider, 'DUNGEON_TRACKER_ID', None))
+
+
+class Listing(object):
+    # Preview IDs are negative and scoped to this view. Never inject them into the scanner.
+    signalStrength = 0.0
+    position = None
+    targetID = None
+    allowedTypes = None
+
+    def __init__(self, system, page, values):
+        slot, self.dungeonID, self.dungeonNameID, self.difficulty, self.factionID, self.scanStrengthAttribute = values
+        self.wormholeType = None
+        if self.scanStrengthAttribute == 1908:
+            # The wire sends the wormhole type in place of a dungeon for these contacts.
+            self.wormholeType, self.dungeonID = self.dungeonID, 0
+        self.siteID = self.instanceID = -(long(system) * 1000000000 + slot + 1)
+        self.archetypeID = 27 if page == 'GetSoloOre' else 24
+
+    def GetName(self):
+        if self.wormholeType:
+            import evetypes
+            return evetypes.GetName(self.wormholeType)
+        import localization
+        return localization.GetByMessageID(self.dungeonNameID)
+
+    def IsAccurate(self):
+        return False
+
+
+def directory(provider, page):
+    service = sm.RemoteSvc('dungeonInstanceCacheMgr')
+    remote = getattr(service, page)()
+    data = {}
+    for system, sites in remote.iteritems():
+        data[system] = [Listing(system, page, row) for row in sites]
+    if page == 'GetSoloSignatures':
+        # Read the already published snapshot. UpdateSignalTracker here invalidates our own provider.
+        if not getattr(session, 'solarsystemid', None):
+            return data
+        local = sm.GetService('sensorSuite').GetSignatures() or []
+        rows = data.setdefault(session.solarsystemid2, [])
+        for signal in local:
+            if signal.IsAccurate():
+                for index, candidate in enumerate(rows):
+                    if isinstance(candidate, Listing) and candidate.dungeonNameID == (getattr(signal, 'dungeonNameID', None) or 0):
+                        rows[index] = signal
+                        break
+                else:
+                    rows.append(signal)
+        if not rows:
+            data.pop(session.solarsystemid2, None)
+    else:
+        # Preserve real positions, scanner target IDs, sovereignty fields and local navigation.
+        for system, sites in provider._tracker.get_sites().iteritems():
+            real = [site for site in sites if site is not None]
+            if real:
+                data[system] = real
+    return data
+
+
+def signal_cards(owner, rows):
+    cards = []
+    for row in rows or ():
+        if row is None:
+            continue
+        card = owner._ConstructSiteContentPiece(row)
+        if isinstance(row, Listing):
+            card.GetMenu = owner.GetMenu
+        cards.append(card)
+    return cards

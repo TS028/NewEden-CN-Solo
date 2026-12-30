@@ -32,6 +32,9 @@ internal sealed class AgencyHandler(
                 (
                     "dungeonInstanceCacheMgr",
                     "GetSignatureInstances"
+                        or "GetSoloCombat"
+                        or "GetSoloOre"
+                        or "GetSoloSignatures"
                         or "GetIceBeltInstances"
                         or "GetIceBeltsCount"
                         or "GetOreAnomalyInstances"
@@ -68,6 +71,9 @@ internal sealed class AgencyHandler(
             "GetPirateInsurgencyInstances" => ActivityDirectory(AgencyActivityKind.PirateInsurgency),
             "GetPirateInsurgencyIceHeistInstances" => ActivityDirectory(AgencyActivityKind.PirateIceHeist),
             "GetTriglavianSiteInstances" => ActivityDirectory(AgencyActivityKind.Triglavian),
+            "GetSoloCombat" => new AgencyListings(directory.Browse(AgencyPage.Combat, now)),
+            "GetSoloOre" => new AgencyListings(directory.Browse(AgencyPage.Ore, now)),
+            "GetSoloSignatures" => new AgencyListings(directory.Browse(AgencyPage.Signatures, now)),
             "GetSignatureInstances" => new AgencyCounts(directory.Signatures(now)),
             "GetIceBeltInstances" => new AnomalyDirectory(directory.Ice(now).Known),
             "GetIceBeltsCount" => new AgencyCounts(directory.Ice(now).Available),
@@ -84,6 +90,32 @@ internal sealed class AgencyHandler(
     }
 
     private AgencyActivityDirectory ActivityDirectory(AgencyActivityKind kind) => new(activities?.Directory(kind) ?? []);
+}
+
+// Small tuples keep the full directory within a single RPC. No private scanner coordinates are exposed.
+internal sealed record AgencyListings(IReadOnlyList<AgencyListing> Sites) : BlueModel
+{
+    public override object ToBlue() =>
+        Sites
+            .GroupBy(s => s.SystemId)
+            .ToDictionary(
+                g => (long)g.Key,
+                g =>
+                    (object?)
+                        g.Select(s =>
+                                (object?)
+                                    new object?[]
+                                    {
+                                        s.Slot,
+                                        s.WormholeTypeId ?? s.DungeonId,
+                                        s.NameId,
+                                        s.Difficulty,
+                                        s.FactionId,
+                                        s.Strength,
+                                    }
+                            )
+                            .ToList()
+            );
 }
 
 internal sealed record AgencyCounts(IReadOnlyList<AgencySystemCount> Systems) : BlueModel

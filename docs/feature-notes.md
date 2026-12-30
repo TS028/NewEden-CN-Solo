@@ -949,3 +949,12 @@ retain the native unsupported-destination error and identify known routes in ver
 [client RPC inventory](client-routes/README.md) records missing handler candidates, compatibility routes and client call sites.
 The [public gateway inventory](client-routes/gateway.md) covers the client protobuf request types and their adapters.
 See the [route recognition record](protocol/compatibility.md#pinned-client-route-recognition-november-29-2026) for scope and verification.
+
+## Solo HUD in build 3662168
+
+- 太空中左键点击「自动集火」切换。绿色为开，灰色为关，琥珀色表示等待服务端确认。保留原来的炮台、定向导弹、安全保护和手动停火逻辑。
+- 右键按钮可独立开启或关闭「自动回应锁定」。也可在 ESC 里设定数量。上限同时受角色、舰船和设置限制。只回应当前仍锁定你的可见 NPC，每 5 秒尝试填空位。手动解除目标会暂停对它的回应，直到这次来锁结束。
+- 开启自动集火后，锁定匹配的矿石、冰或气云即可采集。先放出采矿或采冰无人机。使用正常采集周期、距离、晶体、电容和仓容校验。手动指令优先。取消全部锁定再重新锁定可重置手动停手。启用独立 AutoMining 路线期间由该路线管理采集。
+- 个人星币页默认选中原生流水，可按月筛选或切至市场交易。出站和换船后首次读取货舱会刷新当前船货舱的列表。
+- 星际代理处的战斗、矿石、空间信号三页可以浏览未到访星系的地点。放宽界面距离筛选可查看更多。远程预览只提供情报，跃迁仍须使用真实的本地目标。小行星带页保持原有行为。
+- 本地开发客户端归档必须与服务端和 EdenControl 的 SoloHudBuild 版本一致。原版客户端保持不变。

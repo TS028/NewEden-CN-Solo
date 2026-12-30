@@ -40,26 +40,14 @@ def OnSessionChanged():
             import log
             log.LogException('Eden lobby check')
 """),
-    WALLET + 'personal/personalWalletPanel.pyj': ('Load', """
-def Load(self, *args):
-    def _eden_original(self, *args):
+    WALLET + 'personal/personalISKPanel.pyj': ('ConstructPanels', """
+def ConstructPanels(self):
+    def _eden_original(self):
         pass
-    try:
-        result = _eden_original(self, *args)
-    except Exception:
-        import log
-        log.LogException('Eden native personal wallet load')
-        self._edenNativeFailed = True
-        import eden_solo_hud
-        eden_solo_hud.journal(self, True)
-        return
-    try:
-        import eden_solo_hud
-        eden_solo_hud.check_personal(self)
-    except Exception:
-        import log
-        log.LogException('Eden personal selection check')
-    return result
+    import eden_solo_hud
+    self.sharesTabs = None
+    eden_solo_hud.wallet_pages(self, (OverviewPanel, PersonalTransactionsPanel,
+                                      PersonalMarketTransactionsPanel, PersonalSharesPanel, GiveIskPanel))
 """),
     WALLET + 'ISKPanel.pyj': ('OnTabSelect', """
 def OnTabSelect(self):
@@ -68,38 +56,55 @@ def OnTabSelect(self):
     from eve.client.script.ui.shared.neocom.wallet import walletConst
     if self.panelID != walletConst.PANEL_PERSONALISK:
         return _eden_original(self)
-    if getattr(self, '_edenLoading', False):
-        return
-    self._edenLoading = True
-    failed = False
-    try:
-        if not getattr(self, '_edenNativeFailed', False):
-            _eden_original(self)
-    except Exception:
-        import log
-        log.LogException('Eden native ISK tab load')
-        self._edenNativeFailed = True
-        failed = True
-    finally:
-        self._edenLoading = False
-    try:
-        import eden_solo_hud
-        eden_solo_hud.journal(self, failed or getattr(self, '_edenNativeFailed', False))
-    except Exception:
-        import log
-        log.LogException('Eden personal journal')
+    import eden_solo_hud
+    return eden_solo_hud.select_isk(self)
 """),
-    WALLET + 'personal/overviewPanel.pyj': ('OnTabSelect', """
-def OnTabSelect(self):
+    UI + 'services/accountsvc.pyj': ('_GetPersonalTransactions', """
+def _GetPersonalTransactions(self, year, month):
+    def _eden_original(self, year, month):
+        pass
+    import eden_solo_hud
+    records = self.GetAccountMgr().GetTransactions(appConst.accountingKeyCash, year, month, False)
+    return eden_solo_hud.wallet_rows(records, GetDerivedTransactions)
+"""),
+    'eve/client/script/parklife/targetMgr.pyj': ('LockTarget', """
+def LockTarget(self, tid, autotargeting=0):
+    def _eden_original(self, tid, autotargeting):
+        pass
+    if autotargeting and tid in self.autoTargeting:
+        # The server queue owns incoming NPC responses. Native OnTarget still paints completions.
+        self.autoTargeting.remove(tid)
+        return
+    return _eden_original(self, tid, autotargeting)
+"""),
+    'eve/client/script/environment/invCache.pyj': ('<module>.invCacheContainer.List', """
+def List(self, *args, **kw):
+    def _eden_original(self, *args, **kw):
+        pass
+    import eden_solo_hud
+    flag = kw.get('flag', args[0] if args else None)
+    if flag == 5 and self.key == (session.shipid, None):
+        eden_solo_hud.refresh_hold(self)
+    return _eden_original(self, *args, **kw)
+"""),
+    UI + 'shared/agencyNew/contentProviders/baseContentProviderDungeons.pyj': ('GetAllDungeonInstances', """
+def GetAllDungeonInstances(self):
     def _eden_original(self):
         pass
-    try:
+    import eden_solo_hud
+    page = eden_solo_hud.page_for(self)
+    if not page:
         return _eden_original(self)
-    except Exception:
-        import log
-        log.LogException('Eden wallet overview unavailable')
-        import eden_solo_hud
-        eden_solo_hud.journal(self.parent, True)
+    if self.dungeonInstances is None:
+        self.dungeonInstances = eden_solo_hud.directory(self, page)
+    return self.dungeonInstances
+"""),
+    UI + 'shared/agencyNew/contentPieces/signatureSystemContentPiece.pyj': ('_ConstructSiteContentPieces', """
+def _ConstructSiteContentPieces(self, dungeonInstances):
+    def _eden_original(self, dungeonInstances):
+        pass
+    import eden_solo_hud
+    return eden_solo_hud.signal_cards(self, dungeonInstances)
 """),
 }
 
@@ -138,7 +143,10 @@ def walk(c):
                 yield node
 for path, name, source in JOBS:
     code = marshal.loads(open(path,'rb').read()[8:])
-    wrapper, native = [node for node in walk(code) if node.co_name == name]
+    matches = [node for node in walk(code) if node.co_name == name.rsplit('.',1)[-1]]
+    if '.' in name:
+        matches = [node for node in matches if node.co_argcount == 1 and node.co_flags & 12 == 12]
+    wrapper, native = matches
     assert wrapper.co_argcount == native.co_argcount and wrapper.co_flags & 12 == native.co_flags & 12
     assert not wrapper.co_freevars and not native.co_freevars
 """

@@ -185,9 +185,9 @@ internal sealed class PilotSessionTick(
                     flight.RefreshCynos();
                     flight.RefreshAsteroids(asteroids.List(flight.Pilot.SystemId));
                     flight.RefreshWrecks();
-                    flight.RefreshMissiles();
                     flight.RefreshNpcs();
                     flight.RefreshPeers();
+                    flight.RefreshMissiles();
                 }
                 else if (context.ControlledStructureId is not null)
                 {

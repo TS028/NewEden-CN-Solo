@@ -125,6 +125,10 @@ internal sealed class StructureInventoryHandler(
                         .ToArray()
                 );
             }
+            if (method == "ListByFlags" && InventoryHandler.RequestedFlags(args, keywords) is { } requested)
+            {
+                return InventoryHandler.ListSelected(requested, flag => Call(context, service, "List", [flag]));
+            }
             long? listFlag = method == "List" ? InventoryHandler.ListFlag(args, keywords) : null;
             if (listFlag == CorporationStorageRules.CapsuleerDeliveriesFlag)
             {

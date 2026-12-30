@@ -1741,3 +1741,14 @@ the keyword in `server/src/services/inventory/invBrokerService.js`, `Handle_List
 multiple populated flags, an empty requested hold, and the positional and `None` forms. The existing
 `CapitalTravelTests.SharedFleetHangarRevalidatesAccessAndTransfersOwnershipAcrossCheckpoint` also checks the keyword
 against both a populated and an absent shared hold.
+
+## Solo undock and personal wallet
+
+A late location-scoped `invbroker.GetInventory` for 10004 or 10014 in space gets an empty read-only reference.
+Ship queries use `GetInventoryFromId(shipID)`. A retained active cargo window refreshes the flag-5 cache on
+the first list of each character, ship or location identity. Both positional and named multi-flag calls go
+through authorized inventory handlers. Structure fitting and moves retain their existing permission checks.
+
+The personal wallet opens native journal tab 1 and constructs each page independently. Personal calls accept
+a false Boolean or integer zero. Journal filters retain the native (1000, year, month, False) form and the
+two nulls for the rolling window. Failure to derive extra tax metadata leaves the original transaction intact.

@@ -59,7 +59,8 @@ class Remote(object):
         return self
     def GetService(self,name):
         return self
-    def GetEnabled(self,pilot):
+    def GetEnabled(self,pilot,limit=0):
+        self.limit=limit
         if self.fail:
             raise ValueError()
         if self.change:
@@ -84,6 +85,8 @@ class Remote(object):
 sm = Remote()
 hud = stub('eden_solo_hud')
 hud.session, hud.sm = session, sm
+preferences = {'autoTargetBack':10}
+hud.settings = Box(user=Box(ui=Box(Get=preferences.get,Set=preferences.__setitem__)))
 exec marshal.loads(open('hud', 'rb').read()[8:]) in hud.__dict__
 ui = Box(hudContainer=Box())
 hud.mount(ui)
@@ -94,7 +97,12 @@ assert button.surface.bgParent is button and button.caption.idx == 0 and button.
 assert len(ui.hudContainer.children)==1 and button.state == u.UI_NORMAL
 assert switch.value is None and u'\u540c\u6b65' in button.caption.text
 switch.sync()
+assert sm.limit==10
 assert switch.value is False and u'\u5173' in button.caption.text
+for expected in (0,12):
+    label,callback,argv=button.GetMenu()[0]
+    callback(*argv)
+    assert sm.limit == expected and preferences['autoTargetBack'] == expected
 base = button.surface.rgba
 button.OnClick()
 assert requests == [(91, True)] and switch.value is True and button.surface.rgba != base
@@ -151,40 +159,94 @@ session.structureid+=1
 hud.after_session()
 run()
 assert len(opened)==2
-panel = Box()
-hud.journal(panel,True)
-report = panel.edenJournal
-assert report.sheet.display and len(report.rows)==42 and len(report.body.children)==2, notes
-assert '303,518,627,686.32' in report.balance.text
-assert len(report.body.children[-1].children)==40
-assert 'Trade' in report.body.children[-1].children[0].text, report.body.children[-1].children[0].text.encode('unicode_escape')
-report.page = 1
-report.show()
-assert len(report.body.children[-1].children)==2
-assert 'Trade' in report.body.children[-1].children[0].text
-assert 'Trade' not in report.body.children[-1].children[1].text
-report.open()
-assert not report.sheet.display
 assert not notes, notes
-# Execute the actual Python 2 wrapper paths with native calls replaced by an inert probe.
+session.locationid=30000240
+session.structureid=None
+cargo = Box(listed=set([5,27]),cachedItems={1:Box(flagID=5),2:Box(flagID=27)},key=(456,None))
+calls=[]
+def get_ship(ship):
+    calls.append(ship)
+    return Box(moniker='new')
+cargo.broker=Box(GetInventoryFromId=get_ship)
+hud.refresh_hold(cargo)
+assert calls==[456] and cargo.moniker=='new' and cargo.listed==set([27]) and cargo.cachedItems.keys()==[2]
+cargo.listed.add(5)
+hud.refresh_hold(cargo)
+assert len(calls)==1 and 5 in cargo.listed
+session.structureid=2000000000933L
+hud.refresh_hold(cargo)
+assert len(calls)==2 and 5 not in cargo.listed
+def derive(row):
+    if row==2:
+        raise ValueError('invalid optional metadata')
+    return [row*10]
+assert hud.wallet_rows([1,2,3],derive)==[1,10,2,3,30]
+assert len(notes)==1
+notes[:]=[]
+opened=[]
+def tab(i):
+    def make(**kw):
+        if i==0:
+            raise ValueError('chart unavailable')
+        return Box(OnTabSelect=lambda:opened.append(i),**kw)
+    return make
+panel=Box(isInitialized=False)
+panel.ConstructLayout=lambda:hud.wallet_pages(panel,[tab(i) for i in range(5)])
+panel.tabGroup=Box(SelectByIdx=lambda i,s:panel.children[i].OnTabSelect(),GetSelectedPanel=lambda:panel.children[1])
+hud.select_isk(panel)
+assert opened==[1] and len(panel.children)==5 and panel.isInitialized
+panel.overviewPanel.OnTabSelect()
+panel.marketTransactionsPanel.OnTabSelect()
+assert opened==[1,1,2] and len(notes)==1 and not hasattr(panel,'edenJournal')
+notes[:]=[]
+class ContentProviderSignatures(object):
+    dungeonInstances=None
+class Directory(object):
+    def RemoteSvc(self,service):
+        assert service=='dungeonInstanceCacheMgr'
+        return self
+    def GetService(self,service):
+        assert service=='sensorSuite'
+        return self
+    def GetSignatures(self):
+        return []
+    def GetSoloSignatures(self):
+        return {42:[(0,122,120,3,1,209)],43:[(1,123,121,2,2,208)]}
+    GetSoloCombat=GetSoloOre=GetSoloSignatures
+hud.sm=Directory()
+session.solarsystemid2=42
+session.solarsystemid=42
+provider=ContentProviderSignatures()
+assert hud.page_for(provider)=='GetSoloSignatures'
+data=hud.directory(provider,'GetSoloSignatures')
+hole=hud.Listing(42,'GetSoloSignatures',(300000,30831,0,1,0,1908))
+assert hole.wormholeType==30831 and hole.dungeonID==0 and hole.siteID<0
+session.solarsystemid=None
+assert 43 in hud.directory(provider,'GetSoloSignatures')
+session.solarsystemid=42
+assert set(data)==set([42,43]) and data[43][0].dungeonID==123
+assert not data[42][0].IsAccurate() and data[42][0].targetID is None
+cards=hud.signal_cards(Box(_ConstructSiteContentPiece=lambda row:Box(site=row),GetMenu=lambda:[]),data[43])
+assert len(cards)==1 and cards[0].GetMenu()==[]
+for name in ('ore_anomalies','combat_anomalies'):
+    actual=Box(siteID=33)
+    provider=Box(DUNGEON_TRACKER_ID=name,_tracker=Box(get_sites=lambda:{42:[actual]}))
+    data=hud.directory(provider,hud.page_for(provider))
+    assert data[42][0] is actual and data[43][0].dungeonNameID==121
+assert hud.page_for(Box(DUNGEON_TRACKER_ID='ice_belts')) is None
+hud.sm=sm
 def wrapper(name, action):
     g = dict(session=session, sm=sm, action=action)
     exec compile(adapters[name], 'test-adapter', 'exec') in g
     return g[name]
-def crash(*args, **kwargs):
-    raise ValueError()
 assert wrapper('OnOpenView', lambda x,**kw: 17)(ui, hello=True) == 17
-bad = Box(panelID='isk')
-wrapper('OnTabSelect', crash)(bad)
-assert bad.edenJournal.sheet.display
-bad.edenJournal.toggle.OnClick()
-assert bad.edenJournal.sheet.display
-busy = Box(panelID='isk',_edenLoading=True)
-wrapper('OnTabSelect',crash)(busy)
-assert not hasattr(busy,'edenJournal')
 corp = Box(panelID='corp')
-assert wrapper('OnTabSelect',lambda x: 5)(corp)==5 and not hasattr(corp,'edenJournal')
-assert len(notes)==1
+assert wrapper('OnTabSelect',lambda x: 5)(corp)==5
+targetMgr=Box(autoTargeting=[11])
+target = wrapper('LockTarget',lambda x: 7)
+assert target(targetMgr,11,1) is None and not targetMgr.autoTargeting
+assert target(targetMgr,11,0)==7
+assert not notes, notes
 open('passed','w').write('PASS')
 """
 

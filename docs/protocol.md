@@ -520,6 +520,8 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### Combat and NPC populations
 
+- [Solo response and resource targets](protocol/combat.md#solo-response-and-resource-targets)
+
 - [Automatic focus fire](protocol/combat.md#automatic-focus-fire)
 - [Mobile tractor movement and stack operations](protocol/mobile-deployables.md#tractor-units)
 - [Target scan cancellation after completion](protocol/combat.md#target-scan-cancellation-after-completion)
@@ -943,6 +945,8 @@ scope tested at the time. Add new findings to the owning topic page and link the
 - [Scanners and salvage operations, November 8, 2026](protocol/information.md#scanners-and-salvage-operations-november-8-2026)
 
 ### Inventory and ship ownership
+
+- [Solo undock and personal wallet](protocol/inventory.md#solo-undock-and-personal-wallet)
 
 - [Ship hold filters from native inventory](protocol/inventory.md#ship-hold-filters-from-native-inventory)
 
@@ -1540,6 +1544,8 @@ scope tested at the time. Add new findings to the owning topic page and link the
 - <a id="milestone-4-stock-client-observations"></a>[Milestone 4 stock-client observations](protocol/hulls.md#milestone-4-stock-client-observations)
 
 ### The Agency
+
+- [Solo global site details](protocol/agency.md#solo-global-site-details)
 
 - [Project Discovery local geometry training](protocol/project-discovery.md)
 - [Encounter Surveillance System main bank](protocol/agency.md#encounter-surveillance-system-main-bank)

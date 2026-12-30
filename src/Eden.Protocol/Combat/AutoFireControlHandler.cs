@@ -5,7 +5,8 @@ namespace Eden.Protocol.Combat;
 
 // A HUD click only changes the selected character's preference. Activation stays on the normal session tick.
 [Injectable(InjectionType.Scoped)]
-internal sealed class AutoFireControlHandler(AutoFireHandler fire, AutoFireSession session) : ISelectedPilotCallHandler
+internal sealed class AutoFireControlHandler(AutoFireHandler fire, AutoFireSession session, Targeting.TargetingHandler targeting)
+    : ISelectedPilotCallHandler
 {
     public PilotCallResult Call(
         PilotCallContext context,
@@ -23,6 +24,11 @@ internal sealed class AutoFireControlHandler(AutoFireHandler fire, AutoFireSessi
         if (args is not [long expected, ..] || expected != pilot || keywords is { Count: > 0 })
         {
             return new PilotCallResult.Failure("Select your current character.");
+        }
+        if (method == "GetEnabled" && args is [_, long response and >= 0 and <= 12])
+        {
+            targeting.ConfigureResponse((int)response);
+            return session.Enabled(pilot);
         }
         if (method == "GetEnabled" && args.Length == 1)
         {

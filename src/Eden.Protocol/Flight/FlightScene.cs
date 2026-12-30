@@ -315,7 +315,7 @@ internal sealed class FlightScene(
         var added = current.ExceptBy(_missiles.Select(m => m.Id), m => m.Id).ToArray();
         if (added.Length > 0)
         {
-            update(new DestinyCommand.AddBalls(Ballpark.AddMissiles(added, space.Stamp(clock))));
+            update(new DestinyCommand.AddBalls(Ballpark.AddMissiles(added, context.SimulatedStamp)));
             foreach (var missile in added.Where(m => !m.Cosmetic && !m.Flight.Orphaned))
             {
                 update(new DestinyCommand.AttackIndicator(missile.SourceShipId, missile.Id, missile.TargetId, true));
@@ -324,7 +324,9 @@ internal sealed class FlightScene(
         foreach (var missile in current)
         {
             var previous = _missiles.FirstOrDefault(m => m.Id == missile.Id);
-            if (previous is not null && previous.Flight.ElapsedSeconds != missile.Flight.ElapsedSeconds)
+            // Mode 5 already follows the target in Destiny. Reapplying the previous whole-second
+            // server sample to that interpolated ball pulls it backwards just before impact.
+            if (previous is not null && missile.Flight.Orphaned && previous.Flight.ElapsedSeconds != missile.Flight.ElapsedSeconds)
             {
                 var position = missile.Flight.Position;
                 var velocity = missile.Flight.Velocity;
