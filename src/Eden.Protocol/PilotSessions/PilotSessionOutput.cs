@@ -120,7 +120,7 @@ internal sealed class PilotSessionOutput(
         await FlushTargetRepliesAsync();
         var lostTargets = context
             .Notifications.OfType<TargetChanged>()
-            .Where(n => n.Change is TargetChange.Lost or TargetChange.OtherLost)
+            .Where(n => n.Change is TargetChange.Lost or TargetChange.OtherLost or TargetChange.ResponseCancelled)
             .ToArray();
         foreach (var notification in lostTargets)
         {

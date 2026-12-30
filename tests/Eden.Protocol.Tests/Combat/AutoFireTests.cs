@@ -134,6 +134,35 @@ public sealed class AutoFireTests
     }
 
     [Fact]
+    public void ResponseStartsOnceAndManualRequestJoinsThePendingScan()
+    {
+        using Fixture f = new(liveWorld: true, useTestClock: true);
+        using var scope = f.Db.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var context = Client(f.Db, services);
+        var targeting = services.GetRequiredService<TargetingHandler>();
+        long id = f.Npc.Id;
+        services.GetRequiredService<SharedTargetLocks>().Add(id, context.Pilot.ShipId);
+        targeting.ConfigureResponse(1);
+        targeting.Advance(context);
+        targeting.Respond(context);
+        Assert.True(targeting.IsPending(id));
+        var result = Assert.IsType<PilotCallResult.Success>(targeting.Call(context, "dogmaIM", "AddTarget", [id]));
+        var reply = Assert.IsType<TargetLockReply>(result.Reply);
+        Assert.True(reply.Pending);
+        Assert.NotNull(reply.Completion);
+        Assert.False(reply.Completion.IsCompleted);
+        Assert.False(targeting.IsLocked(id));
+        f.Clock.Milliseconds += 10000;
+        targeting.Advance(context);
+        targeting.Respond(context);
+        Assert.True(targeting.IsLocked(id));
+        Assert.True(reply.Completion.IsCompletedSuccessfully);
+        var events = context.Notifications.OfType<TargetChanged>().Where(n => n.TargetId == id).Select(n => n.Change);
+        Assert.Equal(new[] { TargetChange.OtherAdded, TargetChange.ResponseStarted, TargetChange.Added }, events);
+    }
+
+    [Fact]
     public void ResponseRespectsPreferenceManualUnlockAndFiveSecondQueue()
     {
         using Fixture f = new(liveWorld: true, useTestClock: true);
@@ -165,7 +194,17 @@ public sealed class AutoFireTests
         Assert.True(targeting.IsPending(first));
         Assert.False(targeting.IsPending(next));
         Assert.Single(context.Notifications.OfType<DeveloperQuickGuide>());
+        targeting.Respond(context);
+        var starts = context.Notifications.OfType<TargetChanged>().Where(n => n.Change == TargetChange.ResponseStarted);
+        var start = Assert.Single(starts);
+        Assert.Equal("edenScan", start.Arguments[0]);
+        Assert.Equal(first, start.TargetId);
+        Assert.False(targeting.IsLocked(first));
         targeting.Call(context, "dogmaIM", "CancelAddTarget", [first]);
+        Assert.Contains(
+            context.Notifications.OfType<TargetChanged>(),
+            n => n.Change == TargetChange.ResponseCancelled && n.TargetId == first
+        );
         f.Clock.Milliseconds += 4999;
         targeting.Respond(context);
         Assert.False(targeting.IsPending(next));
@@ -173,10 +212,18 @@ public sealed class AutoFireTests
         targeting.Respond(context);
         Assert.True(targeting.IsPending(next));
         Assert.False(targeting.IsPending(first));
+        Assert.Equal(new[] { first, next }, starts.Select(n => n.TargetId));
         incoming.Remove(next, context.Pilot.ShipId);
+        f.Clock.Milliseconds += 60000;
         targeting.Advance(context);
         targeting.Respond(context);
         Assert.False(targeting.IsPending(next));
+        Assert.False(targeting.IsLocked(next));
+        Assert.Contains(
+            context.Notifications.OfType<TargetChanged>(),
+            n => n.Change == TargetChange.ResponseCancelled && n.TargetId == next
+        );
+        Assert.DoesNotContain(context.Notifications.OfType<TargetChanged>(), n => n.Change == TargetChange.Added);
     }
 
     [Theory]
@@ -266,6 +313,13 @@ public sealed class AutoFireTests
         combat.Advance(context);
         auto.Advance(context);
         Assert.Null(combat.ActiveEffect(f.Pilot, f.Gun));
+        var events = context.Notifications.OfType<ShipEffectChanged>().Where(n => n.Effect.ModuleId == f.Gun).ToArray();
+        Assert.Equal(2, events.Length);
+        Assert.True(events[0].Start && events[0].Active);
+        Assert.Null(events[0].StopTime);
+        Assert.False(events[1].Start);
+        Assert.False(events[1].Active);
+        Assert.Equal(events[1].Time, events[1].StopTime);
         Assert.Single(context.NotificationsBeforeFlight.OfType<DamageMessageNotification>());
     }
 

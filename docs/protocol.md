@@ -520,6 +520,8 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### Combat and NPC populations
 
+- [Module and lock feedback](protocol/combat.md#module-and-lock-feedback)
+
 - [Solo response and resource targets](protocol/combat.md#solo-response-and-resource-targets)
 
 - [Automatic focus fire](protocol/combat.md#automatic-focus-fire)

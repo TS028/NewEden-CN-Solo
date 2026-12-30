@@ -2813,6 +2813,28 @@ The [affected-class validation](information.md#probe-scan-requests-and-ship-chan
 
 **Optional maintainer checks.** None.
 
+## Module and lock feedback
+
+Local Solo HUD, build 3662168, revision 2026-12-30 (round 5). Ship and client must upgrade together.
+
+- Capital forced stops record the velocity tangent, falling back to the command or last heading.
+  A fresh navigation state drops warp, follow, throttle and velocity. Send GotoDirection along that
+  tangent, SetSpeedFraction(0), Stop and SetBallVelocity(0,0,0) in one Destiny stamp. The old goto
+  can be behind a ship leaving warp. Compare Carbon [Ball](https://github.com/carbonengine/destiny/blob/main/src/Ball.cpp)
+  and [Ballpark](https://github.com/carbonengine/destiny/blob/main/src/Ballpark.cpp).
+  In a copied Paladin encounter, the native model quaternion flipped by 180 degrees at the old stop
+  and retained its heading at the updated stop.
+- A lethal first shot may deliver both OnGodmaShipEffect edges in one frame. ShipModuleButton queues
+  DoActivateRampsThread. IdleRamps now invalidates queued starts, including a start superseded by a
+  later activation. Preserve the native worker, deactivation deadline, reload and active cycle rules.
+  Verified against native module buttons during automated pulse fire and manual repair and Bastion stops.
+- OnTarget('edenScan', id, None) marks a response scan accepted by the server. Call the native
+  StartLockTarget(id, 1) only for an untracked target. OnTarget('edenCancelScan', id, None) ends
+  a pending display via FailLockTarget. A manual AddTarget can join the existing scan. Ordinary
+  OnTarget('add', ...) remains the only completion. Retry checks use a five-second interval.
+  Accepted scans use normal lock time. Observed 15 native starts and 15 completions on a copied
+  Paladin run, with the bracket timers running between the two edges.
+
 ## Solo response and resource targets
 
 The HUD passes the user setting `autoTargetBack` (0 through 12) with `edenAutoFire.GetEnabled`.

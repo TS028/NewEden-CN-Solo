@@ -95,6 +95,13 @@ def _GetPersonalTransactions(self, year, month):
     records = self.GetAccountMgr().GetTransactions(appConst.accountingKeyCash, year, month, False)
     return eden_solo_hud.wallet_rows(records, GetDerivedTransactions)
 """),
+    UI + 'inflight/shipModuleButton/shipmodulebutton.pyj': ('DoActivateRamps', """
+def DoActivateRamps(self):
+    def _eden_original(self):
+        pass
+    import eden_solo_hud
+    eden_solo_hud.queue_ramps(self)
+"""),
     'eve/client/script/parklife/targetMgr.pyj': ('LockTarget', """
 def LockTarget(self, tid, autotargeting=0):
     def _eden_original(self, tid, autotargeting):
@@ -147,6 +154,27 @@ def _ConstructSiteContentPieces(self, dungeonInstances):
 }
 
 
+# Apply both changes to the same bytecode tree before writing a module.
+EXTRA_WRAPPERS = {
+    UI + 'inflight/shipModuleButton/shipmodulebutton.pyj': ('IdleRamps', """
+def IdleRamps(self):
+    def _eden_original(self):
+        pass
+    self._edenRampRequest = None
+    return _eden_original(self)
+"""),
+    'eve/client/script/parklife/targetMgr.pyj': ('OnTarget', """
+def OnTarget(self, what, tid=None, reason=None):
+    def _eden_original(self, what, tid, reason):
+        pass
+    if what in ('edenScan', 'edenCancelScan'):
+        import eden_solo_hud
+        return eden_solo_hud.response_scan(self, what, tid)
+    return _eden_original(self, what, tid, reason)
+"""),
+}
+
+
 def build(root, output):
     root = root.resolve()
     output = output.resolve()
@@ -164,6 +192,8 @@ def build(root, output):
             source = files[name] = work / ('source-' + str(i))
             source.write_bytes(zlib.decompress(archive.read(name)))
             jobs.append((source.name, function, adapter))
+            if name in EXTRA_WRAPPERS:
+                jobs.append((source.name,) + EXTRA_WRAPPERS[name])
         extra = 'eden_solo_hud.pyj'
         if extra in archive.namelist():
             raise ValueError('HUD module already present')

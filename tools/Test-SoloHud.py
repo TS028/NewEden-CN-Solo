@@ -249,6 +249,49 @@ target = wrapper('LockTarget',lambda x: 7)
 assert target(targetMgr,11,1) is None and not targetMgr.autoTargeting
 assert target(targetMgr,11,0)==7
 assert not notes, notes
+scan = wrapper('OnTarget', lambda owner: 'native')
+started, failed = [], []
+def begin(tid, auto):
+    assert auto == 1
+    started.append(tid)
+    targetMgr.targeting[tid] = 1
+def cancel(tid):
+    failed.append(tid)
+    del targetMgr.targeting[tid]
+targetMgr.targeting = {}
+targetMgr.GetTargets = lambda: {88:1}
+targetMgr.StartLockTarget = begin
+targetMgr.FailLockTarget = cancel
+scan(targetMgr,'edenScan',88)
+scan(targetMgr,'edenScan',11)
+scan(targetMgr,'edenScan',11)
+assert started == [11] and not failed and scan(targetMgr,'add',11) == 'native'
+scan(targetMgr,'edenCancelScan',11)
+scan(targetMgr,'edenCancelScan',11)
+assert failed == [11] and not targetMgr.targeting
+tasks[:] = []
+ran = []
+cycle = Box(destroyed=False, ramp_active=False, DoActivateRampsThread=lambda:ran.append(1))
+queue = wrapper('DoActivateRamps',None)
+idle = wrapper('IdleRamps',lambda button:ran.append(0))
+queue(cycle)
+idle(cycle)
+run()
+assert ran == [0] and ('module.ramp.superseded',False) in stages
+queue(cycle)
+idle(cycle)
+queue(cycle)
+run()
+run()
+assert ran == [0,0,1]
+cycle.ramp_active = True
+queue(cycle)
+assert not tasks
+cycle.ramp_active = False
+queue(cycle)
+cycle.destroyed = True
+run()
+assert ran == [0,0,1]
 assert ('wallet.tab.0',True) in stages
 class ShipCargo(object):
     pass
@@ -277,14 +320,14 @@ def test(root, code):
         work = Path(tmp)
         (work/'hud').write_bytes(zlib.decompress(result.read('eden_solo_hud.pyj')))
         adapters = {}
-        for file, (name, wrapper) in build['WRAPPERS'].items():
+        for file, (name, wrapper) in list(build['WRAPPERS'].items()) + list(build['EXTRA_WRAPPERS'].items()):
             if not file.endswith('overviewPanel.pyj'):
                 adapters[name] = wrapper.replace('        pass\n', '        return action(self, **kwargs)\n'
                                                   if name == 'OnOpenView' else '        return action(self)\n')
         src = 'adapters = ' + repr(adapters) + '\n' + PY27_TEST
         build['COMPILER']['run_compiler'](root, work, src, None)
         assert (work/'passed').read_text()=='PASS'
-        print('PASS: %d stock entries compared, %d wrappers, one HUD module; real Python 2.7 runtime with UI/RPC doubles' %
+        print('PASS: %d stock entries compared, %d adapted modules, one HUD module; real Python 2.7 runtime with UI/RPC doubles' %
               (len(result.infolist()) - 1, len(changed)))
 
 

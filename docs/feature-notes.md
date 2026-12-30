@@ -6,6 +6,9 @@
 
 - **[Automatic focus fire](protocol/combat.md#automatic-focus-fire).** On the [local HUD](protocol/modding.md#solo-hud-build-3662168),
   click 自动集火 to switch directed weapons on or off. Turn it off before locking allies in unrestricted space.
+  右键“自动集火”可单独开关自动回应锁定。目标周围出现原生锁定进度。满额时每五秒检查空位，
+  实际锁定仍取决于扫描分辨率和目标签名。装备关闭后，已开始的最后一轮可能需要跑完。
+  [Module and lock feedback](protocol/combat.md#module-and-lock-feedback) describes this timing.
   The HUD build also checks the docked lobby once per arrival and offers a direct personal ISK ledger view.
 
 - **Deploying items from a ship.** [Launch commands and mobile structures](protocol/mobile-deployables.md)

@@ -37,6 +37,43 @@ def diagnostic(stage, failure=False):
         pass
 
 
+def queue_ramps(button):
+    # The native worker unconditionally turns the ramp on. A lethal first shot can deliver
+    # both events before the scheduled worker runs. IdleRamps invalidates this request.
+    if button.ramp_active:
+        return
+    request = object()
+    button._edenRampRequest = request
+
+    def run():
+        if button.destroyed:
+            return
+        if button._edenRampRequest is not request:
+            diagnostic('module.ramp.superseded')
+            return
+        button._edenRampRequest = None
+        if not button.ramp_active:
+            button.DoActivateRampsThread()
+
+    uthread.new(run)
+
+
+def response_scan(manager, what, tid):
+    # The server already owns a pending scan. Start only native audio, state and bracket
+    # feedback. The ordinary OnTarget('add') is still the only successful completion.
+    try:
+        if what == 'edenScan':
+            if tid not in manager.targeting and tid not in manager.GetTargets():
+                manager.StartLockTarget(tid, 1)
+                diagnostic('response.scan.start')
+        elif tid in manager.targeting:
+            manager.FailLockTarget(tid)
+            diagnostic('response.scan.cancel')
+    except Exception:
+        diagnostic('response.scan', True)
+        log.LogException('Eden response scan feedback')
+
+
 def _button(parent, name, align, left, top, width, height, callback):
     body = Container(parent=parent, name=name, align=align, left=left, top=top, width=width, height=height,
                      idx=0, state=uiconst.UI_NORMAL)

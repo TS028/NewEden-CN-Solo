@@ -107,6 +107,7 @@ internal sealed class TargetingHandler(
             if (_pending.ContainsKey(id))
             {
                 _responseScans.Add(id);
+                Notify(context, TargetChange.ResponseStarted, id);
             }
         }
         if (full && !_limitAnnounced)
@@ -132,7 +133,11 @@ internal sealed class TargetingHandler(
             {
                 foreach (long id in _pending.Keys.Concat(_locked).Distinct())
                 {
-                    Notify(context, TargetChange.Lost, id);
+                    Notify(
+                        context,
+                        _pending.ContainsKey(id) && _responseScans.Contains(id) ? TargetChange.ResponseCancelled : TargetChange.Lost,
+                        id
+                    );
                 }
                 foreach (long id in _targeters)
                 {
@@ -148,7 +153,11 @@ internal sealed class TargetingHandler(
             // Removing shared edges alone leaves portraits and targeted markers.
             foreach (long id in _pending.Keys.Concat(_locked).Distinct())
             {
-                Notify(context, TargetChange.Lost, id);
+                Notify(
+                    context,
+                    _pending.ContainsKey(id) && _responseScans.Contains(id) ? TargetChange.ResponseCancelled : TargetChange.Lost,
+                    id
+                );
             }
             foreach (long id in _targeters)
             {
@@ -218,6 +227,12 @@ internal sealed class TargetingHandler(
                 }
                 else if (pending is not null && clock.GetElapsedTime(pending.Started).TotalSeconds >= pending.Seconds)
                 {
+                    // A response can lose its incoming edge on the very tick the scan would finish.
+                    if (_responseScans.Contains(id) && (_responseLimit == 0 || !shared.Contains(id, _shipId)))
+                    {
+                        Remove(context, id);
+                        continue;
+                    }
                     if (!shared.CompletePending(_shipId, id, pending.Silent))
                     {
                         Remove(context, id);
@@ -259,7 +274,11 @@ internal sealed class TargetingHandler(
         scan?.Completion.TrySetResult(CancelledLock());
         bool locked = _locked.Remove(target);
         shared.Remove(_shipId, target);
-        if (notify && (pending || locked))
+        if (pending && _responseScans.Remove(target))
+        {
+            Notify(context, TargetChange.ResponseCancelled, target);
+        }
+        else if (notify && (pending || locked))
         {
             Notify(context, TargetChange.Lost, target);
         }

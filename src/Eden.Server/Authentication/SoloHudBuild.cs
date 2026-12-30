@@ -5,7 +5,7 @@ namespace Eden.Server.Authentication;
 // Shared by the local one-click launcher and its development login helper.
 internal static class SoloHudBuild
 {
-    internal const string CodeHash = "82B39EFB1F473DB6A0317F4A2CCD569B5D7A6D12D54EE9F5EE9292AA07626780";
+    internal const string CodeHash = "C44F8C7C05A9FDB93C705ED4A549A659A2D1DC8332C46A32D7EA35981170C785";
     internal const string Marker = ".eden-solo-hud";
 
     internal static string? ExpectedCode(string root)
