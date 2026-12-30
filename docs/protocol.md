@@ -520,6 +520,7 @@ scope tested at the time. Add new findings to the owning topic page and link the
 
 ### Combat and NPC populations
 
+- [Automatic focus fire](protocol/combat.md#automatic-focus-fire)
 - [Target scan cancellation after completion](protocol/combat.md#target-scan-cancellation-after-completion)
 - [Cluster Visualizer spawn pool evidence](protocol/combat.md#cluster-visualizer-spawn-pool-evidence)
 - [Resident mining fleet clusters](protocol/combat.md#resident-mining-fleet-clusters)

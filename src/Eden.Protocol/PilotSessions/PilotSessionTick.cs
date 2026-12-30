@@ -37,7 +37,8 @@ internal sealed class PilotSessionTick(
     Eden.Protocol.Exploration.VoidSpaceHandler? voidSpace = null,
     Eden.Protocol.Exploration.DungeonEditorHandler? dungeonEditor = null,
     Eden.Protocol.Exploration.AbyssalPlaytestHandler? abyssalPlaytest = null,
-    FittingOperations? stabilityFitting = null
+    FittingOperations? stabilityFitting = null,
+    Eden.Protocol.Combat.AutoFireHandler? autoFire = null
 )
 {
     public async Task AdvanceAsync(
@@ -69,6 +70,7 @@ internal sealed class PilotSessionTick(
             await output.FlushNotificationsAsync();
             return;
         }
+        autoFire?.ProcessChat(context);
         context.AdvanceScheduledNotifications(clock.GetUtcNow());
         expertSystems?.Advance(context);
         var flight = context.Flight;
@@ -198,6 +200,7 @@ internal sealed class PilotSessionTick(
             {
                 beforeAttack = updates.Advance(context);
                 autoMining?.Advance(context, sessionTick: true);
+                autoFire?.Advance(context);
             }
             if (selfDestruct?.Advance(context) == true)
             {

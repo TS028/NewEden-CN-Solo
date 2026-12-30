@@ -4,6 +4,9 @@
 
 ## Gameplay overview
 
+- **[Automatic focus fire](protocol/combat.md#automatic-focus-fire).** Type `!autofire on` in Local to start directed
+  weapons against an acquired ship. Use `!autofire off` before locking allies in unrestricted space.
+
 - **Deploying items from a ship.** [Launch commands and mobile structures](protocol/mobile-deployables.md)
   covers sovereignty hubs, orbital skyhooks, militia objectives, tractor units, scan inhibitors and micro jump units.
 

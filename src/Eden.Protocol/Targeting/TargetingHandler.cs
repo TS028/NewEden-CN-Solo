@@ -25,7 +25,12 @@ internal sealed class TargetingHandler(
     }
 
     private readonly Dictionary<long, PendingLock> _pending = [];
-    private readonly HashSet<long> _locked = [];
+
+    // Retain acquisition order even after an earlier lock is removed.
+    private readonly List<long> _locked = [];
+    internal IReadOnlyList<long> Acquired => _locked;
+    internal long LockSession { get; private set; }
+
     private readonly HashSet<long> _miningLocks = [];
     private readonly HashSet<long> _miningExcludedTargets = [];
     private long[] _targeters = [];
@@ -137,6 +142,10 @@ internal sealed class TargetingHandler(
                         continue;
                     }
                     _pending.Remove(id);
+                    if (_locked.Count == 0)
+                    {
+                        LockSession++;
+                    }
                     _locked.Add(id);
                     Notify(context, TargetChange.Added, id);
                     pending.Completion.TrySetResult(new PilotCallResult.Success(new TargetLockReply(true, _locked.Order().ToArray())));

@@ -4,6 +4,35 @@
 
 Targeting, health, weapons, NPC populations and behavior, losses, wrecks and repairs.
 
+## Automatic focus fire
+
+Eden adds a per-character opt-in for directed turret and missile fire. Use `!autofire on`, `!autofire off`,
+`!autofire next` or `!autofire status` in Local, including delayed Local. Staff with slash access can use
+`/autofire` with the same options. Only the enabled bit survives a reconnect. The default is off.
+
+Build 3662168, `code.ccp` SHA-256 `37fb2af4fa0ec5c8fa320f34cd28c8b7dbf4917418336b38cba20a7860db0368`,
+routes slash input through a role check in `xmppchatwindow.pyj` lines 1159–1160 and 1239–1248. Regular text uses
+`SendGroupChat` at 1364. Lines 531–540 and 1165–1170 match the sender echo by message ID. The server echoes a
+local command only to its sender, omits it from channel history and drains the selected session's queue before
+advancing weapon payments. The chat thread never runs a combat operation.
+
+`targetMgr.pyj` lines 1309–1310 change the local selection. Lines 1589 and 1613–1619 send lock and unlock calls.
+Use the first eligible completed lock and keep it until lost or cycled with `next`. No lock is requested by this feature.
+Compare the EVE.js targeting reference recorded under [target cancellation](#target-scan-cancellation-after-completion).
+`shipmodulebutton.pyj` lines 1565–1580 and `godma.pyj` lines 1176 and 2441 pass item, effect, target and repeat.
+The server uses that activation path and existing controllers. It rechecks player eligibility on paid repeats.
+Full high-security safety also suppresses legal player engagements for automatic fire. Manual rules remain intact.
+
+Weapons on the active ship must be online, supported and ready. A bank starts through its master. Manual activation
+or stop reserves the bank until all locks clear or the pilot explicitly re-arms automatic fire. Switching focus and
+turning it off cancel only automatic cycles. Cooldowns and projectiles already in flight remain in force.
+Targets are visible NPCs and pilot ships. Structures, drones, area effects, Vorton chains, festival and breacher launchers
+and [auto-targeting ammunition](https://wiki.eveuniversity.org/Missiles) are excluded. Safety permits some friendly
+targets, especially in null security space. Disable focus fire before locking ships for assistance.
+
+Validation uses `AutoFireTests`, `PilotTurretTests` and `PilotMissileTests` with resident worlds, including the chat
+and lock path through a session tick. Live client acceptance remains pending.
+
 ## Cluster Visualizer spawn pool evidence
 
 The initial protocol review established the client contract below. The [resident mining fleet](#resident-mining-fleet-clusters)
